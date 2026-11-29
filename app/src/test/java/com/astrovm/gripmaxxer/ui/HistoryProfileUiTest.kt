@@ -3,27 +3,37 @@ package com.astrovm.gripmaxxer.ui
 import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import com.astrovm.gripmaxxer.data.Accent
 import com.astrovm.gripmaxxer.data.GripDatabase
 import com.astrovm.gripmaxxer.data.SetEntity
+import com.astrovm.gripmaxxer.data.Workout
 import com.astrovm.gripmaxxer.data.WorkoutEntity
 import com.astrovm.gripmaxxer.tracking.Exercise
+import io.mockk.every
+import io.mockk.spyk
+import io.mockk.verify
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class HistoryProfileUiTest : UiTestBase() {
 
@@ -54,6 +64,17 @@ class HistoryProfileUiTest : UiTestBase() {
     @Test
     fun emptyHistorySaysWhatWillShowUp() {
         openTab("History")
+        waitForText("Finished workouts show up here")
+    }
+
+    @Test
+    fun historyWaitsForTheDatabaseBeforeShowingTheEmptyState() {
+        val history = MutableStateFlow<Loadable<List<Workout>>>(Loadable.Loading)
+        launch { model -> spyk(model).also { fake -> every { fake.history } returns history } }
+        waitForText("History")
+        compose.onNodeWithText("History").tap()
+        compose.onNodeWithText("Finished workouts show up here").assertDoesNotExist()
+        history.value = Loadable.Ready(emptyList())
         waitForText("Finished workouts show up here")
     }
 
@@ -118,6 +139,16 @@ class HistoryProfileUiTest : UiTestBase() {
         scrollTo("Squat")
         compose.onNodeWithText("Squat").tap()
         waitForText("New Squat set")
+        compose.onNode(hasSetTextAction() and hasText("Reps"))
+            .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("91")) }
+        advance()
+        compose.onNodeWithText("Cancel").tap()
+        scrollTo("Add set")
+        compose.onNodeWithText("Add set").tap()
+        scrollTo("Squat")
+        compose.onNodeWithText("Squat").tap()
+        compose.onNode(hasSetTextAction() and hasText("91")).assertDoesNotExist()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         advance()
         compose.onNodeWithText("New Squat set").assertDoesNotExist()
@@ -140,6 +171,8 @@ class HistoryProfileUiTest : UiTestBase() {
         advance()
         compose.onNodeWithText("Save").tap()
         waitForText("1 set, 20 reps")
+        compose.onNodeWithText("New Squat set").assertDoesNotExist()
+        scrollTo("Add set")
 
         // It lands at the end of the workout, not today.
         val workout = runBlocking { container.workouts.workout(id).first() }!!
@@ -204,6 +237,27 @@ class HistoryProfileUiTest : UiTestBase() {
     }
 
     @Test
+    fun confirmingDeleteClosesTheDialogWhileTheDeleteIsPending() {
+        val id = finishedWorkout()
+        val pending = Job()
+        launch { model -> spyk(model).also { fake -> every { fake.deleteWorkout(id) } returns pending } }
+        try {
+            waitForText("History")
+            compose.onNodeWithText("History").tap()
+            waitForText("2 sets, 14 reps")
+            compose.onNodeWithText("2 sets, 14 reps").tap()
+            waitForText("Took 2:05")
+            compose.onNodeWithContentDescription("Delete workout").tap()
+            compose.onNodeWithText("Delete").tap()
+            compose.onNodeWithText("Delete this workout?").assertDoesNotExist()
+            compose.onNodeWithText("Took 2:05").assertExists()
+            verify(exactly = 1) { viewModel.deleteWorkout(id) }
+        } finally {
+            pending.cancel()
+        }
+    }
+
+    @Test
     fun systemBackLeavesTheDetail() {
         finishedWorkout()
         openTab("History")
@@ -224,6 +278,57 @@ class HistoryProfileUiTest : UiTestBase() {
         compose.onNodeWithText("2 sets, 14 reps total").assertExists()
         compose.onNodeWithText("8 reps").assertExists()
         compose.onNodeWithText("1 set, 1:01 total").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h420dp-xxhdpi")
+    fun aNewPersonalBestDoesNotMoveTheRowBeingRead() {
+        val id = runBlocking {
+            val database = GripDatabase.create(app)
+            try {
+                val dao = database.workoutDao()
+                val workoutId = dao.insert(WorkoutEntity(startedAtMs = 1, endedAtMs = 61_000, exercise = Exercise.PULL_UP.name))
+                Exercise.entries.filter { it != Exercise.DEAD_HANG }.forEach { exercise ->
+                    dao.insert(SetEntity(workoutId = workoutId, exercise = exercise.name, reps = 5, durationMs = 30_000, completedAtMs = 30_000, tracked = false))
+                }
+                workoutId
+            } finally {
+                database.close()
+            }
+        }
+        openTab("Profile")
+        waitForText("Personal bests")
+        compose.onNode(hasScrollAction()).performScrollToIndex(4)
+        val row = compose.onNodeWithText("Chin-up")
+        val top = row.fetchSemanticsNode().positionInRoot.y
+
+        runBlocking { container.workouts.addSet(id, Exercise.DEAD_HANG, reps = 0, durationMs = 45_000) }
+        waitUntil { viewModel.stats.value.any { it.exercise == Exercise.DEAD_HANG } }
+        advance()
+        assertEquals(top, row.fetchSemanticsNode().positionInRoot.y, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h420dp-xxhdpi")
+    fun aNewWorkoutDoesNotMoveTheHistoryCardBeingRead() {
+        fun workout(hour: Int): Workout {
+            val start = 1_000L + hour * 3_600_000
+            return Workout(hour.toLong(), start, start + 60_000, Exercise.PULL_UP, emptyList())
+        }
+        val initial = (8 downTo 1).map(::workout)
+        val history = MutableStateFlow<Loadable<List<Workout>>>(Loadable.Ready(initial))
+        launch { model -> spyk(model).also { fake -> every { fake.history } returns history } }
+        waitForText("History")
+        compose.onNodeWithText("History").tap()
+        val latest = formatDateTime(initial.first().startedAtMs)
+        waitForText(latest)
+        compose.onNode(hasScrollAction()).performScrollToIndex(4)
+        val card = compose.onNodeWithText(formatDateTime(initial[3].startedAtMs))
+        val top = card.fetchSemanticsNode().positionInRoot.y
+
+        history.value = Loadable.Ready(listOf(workout(9)) + initial)
+        advance()
+        assertEquals(top, card.fetchSemanticsNode().positionInRoot.y, 1f)
     }
 
     @Test

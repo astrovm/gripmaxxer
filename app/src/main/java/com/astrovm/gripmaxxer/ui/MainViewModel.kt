@@ -34,8 +34,15 @@ data class Access(
 
 /** Database state is still loading. */
 sealed interface Loadable<out T> {
-    data object Loading : Loadable<Nothing>
-    data class Ready<T>(val value: T) : Loadable<T>
+    val loadedValue: T?
+
+    data object Loading : Loadable<Nothing> {
+        override val loadedValue: Nothing? get() = null
+    }
+
+    data class Ready<T>(val value: T) : Loadable<T> {
+        override val loadedValue: T get() = value
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

@@ -29,6 +29,77 @@ public class GeneratedCodeTest {
     }
 
     @Test
+    public void theComposeDefaultMaskCanHaveTwoDollarSigns() {
+        MethodNode method = checking(m -> {
+            m.visitVarInsn(Opcodes.ILOAD, 2);
+            m.visitInsn(Opcodes.ICONST_2);
+            m.visitInsn(Opcodes.IAND);
+        });
+        method.localVariables.stream().filter(local -> local.index == 2).findFirst().orElseThrow().name = "$$default";
+        assertTrue(generated(method, Opcodes.IAND));
+        assertTrue(generated(method, Opcodes.IFEQ));
+    }
+
+    @Test
+    public void anUnnamedComposeMaskStillFollowsTheComposerArgument() {
+        MethodNode method = checking(m -> {
+            m.visitVarInsn(Opcodes.ILOAD, 2);
+            m.visitInsn(Opcodes.ICONST_2);
+            m.visitInsn(Opcodes.IAND);
+        });
+        method.localVariables.removeIf(local -> local.index == 2);
+        assertTrue(generated(method, Opcodes.IAND));
+        method.localVariables.stream().filter(local -> local.index == 1).findFirst().orElseThrow().name = "appComposer";
+        assertFalse(generated(method, Opcodes.IAND));
+    }
+
+    @Test
+    public void theComposeRememberInvalidationFlagIsNotAnApplicationBoolean() {
+        assertTrue(generated(rememberInvalidation("invalid\\13", "rememberedValue"), Opcodes.IOR));
+        assertFalse(generated(rememberInvalidation("userChoice", "rememberedValue"), Opcodes.IOR));
+        assertFalse(generated(rememberInvalidation("invalid\\13", "unrelated"), Opcodes.IOR));
+    }
+
+    @Test
+    public void composeReadsAnEnumOrdinalOnlyToCheckIfItChanged() {
+        assertTrue(generated(enumNullCheck("androidx/compose/runtime/Composer"), Opcodes.IFNONNULL));
+        assertFalse(generated(enumNullCheck("com/astrovm/gripmaxxer/TabState"), Opcodes.IFNONNULL));
+    }
+
+    private static MethodNode enumNullCheck(String consumer) {
+        return checking(m -> {
+            m.visitVarInsn(Opcodes.ALOAD, 1);
+            m.visitInsn(Opcodes.ACONST_NULL);
+            m.visitInsn(Opcodes.DUP);
+            Label present = new Label();
+            Label changed = new Label();
+            m.visitJumpInsn(Opcodes.IFNONNULL, present);
+            m.visitInsn(Opcodes.POP);
+            m.visitInsn(Opcodes.ICONST_M1);
+            m.visitJumpInsn(Opcodes.GOTO, changed);
+            m.visitLabel(present);
+            m.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Enum", "ordinal", "()I", false);
+            m.visitLabel(changed);
+            m.visitMethodInsn(Opcodes.INVOKEINTERFACE, consumer, "changed", "(I)Z", true);
+        });
+    }
+
+    private static MethodNode rememberInvalidation(String flag, String method) {
+        MethodNode node = checking(m -> {
+            m.visitInsn(Opcodes.ICONST_1);
+            m.visitInsn(Opcodes.ICONST_0);
+            m.visitInsn(Opcodes.IOR);
+            m.visitVarInsn(Opcodes.ISTORE, 3);
+            m.visitVarInsn(Opcodes.ALOAD, 1);
+            m.visitMethodInsn(Opcodes.INVOKEINTERFACE, "androidx/compose/runtime/Composer", method, "()Ljava/lang/Object;", true);
+            m.visitInsn(Opcodes.POP);
+            m.visitVarInsn(Opcodes.ILOAD, 3);
+        });
+        node.localVariables.stream().filter(local -> local.index == 3).findFirst().orElseThrow().name = flag;
+        return node;
+    }
+
+    @Test
     public void theAppsOwnNumberIsntCompose() {
         MethodNode method = checking(m -> {
             m.visitVarInsn(Opcodes.ILOAD, 0);

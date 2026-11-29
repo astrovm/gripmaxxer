@@ -4,8 +4,10 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LocalVariableNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -28,7 +30,8 @@ import org.objectweb.asm.tree.analysis.SourceValue;
  */
 final class GeneratedCode {
 
-    private static final Pattern MASK = Pattern.compile("\\$(changed|dirty|default)\\d*");
+    private static final Pattern MASK = Pattern.compile("\\$+(changed|dirty|default)\\d*");
+    private static final Pattern CACHE_INVALID = Pattern.compile("invalid\\\\\\d+");
     private static final Set<String> COMPOSER = Set.of(
         "androidx/compose/runtime/Composer",
         "androidx/compose/runtime/Composer$Companion",
@@ -39,6 +42,7 @@ final class GeneratedCode {
     private final MethodNode method;
     private final boolean suspendLambda;
     private final Frame<SourceValue>[] frames;
+    private final Set<Integer> composerMaskSlots;
 
     /** For [method] of the class [owner], which extends [superName]; null when it can't be read. */
     static GeneratedCode of(String owner, String superName, MethodNode method) {
@@ -53,12 +57,55 @@ final class GeneratedCode {
         this.method = method;
         this.suspendLambda = suspendLambda;
         this.frames = frames;
+        this.composerMaskSlots = composerMaskSlots(method);
     }
 
     /** Whether the instruction at [index] works on what Kotlin or Compose keep rather than on the app's own values. */
     boolean at(int index) {
         AbstractInsnNode insn = method.instructions.get(index);
-        return returnsSuspensionMarker(insn) || takesGenerated(insn, new HashSet<>());
+        return cacheInvalidation(insn) || composerEnumNullCheck(insn)
+            || returnsSuspensionMarker(insn) || takesGenerated(insn, new HashSet<>());
+    }
+
+    // The OR of two compiler comparisons can have only ICONST producers in the analysis frame.
+    // Compose stores that OR in its numbered 'invalid' local of an inlined remember cache.
+    private boolean cacheInvalidation(AbstractInsnNode insn) {
+        if (insn.getOpcode() != Opcodes.IOR || !(insn.getNext() instanceof VarInsnNode store)
+            || store.getOpcode() != Opcodes.ISTORE) return false;
+        boolean remembered = false;
+        for (AbstractInsnNode next = store.getNext(); next != null; next = next.getNext()) {
+            if (next instanceof VarInsnNode var && var.var == store.var) {
+                return remembered && var.getOpcode() == Opcodes.ILOAD && CACHE_INVALID.matcher(nameOf(var)).matches();
+            }
+            if (next instanceof MethodInsnNode call && COMPOSER.contains(call.owner)) {
+                if (!call.name.equals("rememberedValue")) return false;
+                remembered = true;
+            }
+        }
+        return false;
+    }
+
+    // Compose passes enum ordinals to changed(int), using -1 for null. The app never reads that int.
+    private static boolean composerEnumNullCheck(AbstractInsnNode insn) {
+        if (!(insn instanceof JumpInsnNode branch) || branch.getOpcode() != Opcodes.IFNONNULL) return false;
+        AbstractInsnNode drop = nextInstruction(branch);
+        if (drop == null || drop.getOpcode() != Opcodes.POP) return false;
+        AbstractInsnNode sentinel = nextInstruction(drop);
+        if (sentinel == null || sentinel.getOpcode() != Opcodes.ICONST_M1) return false;
+        if (!(nextInstruction(sentinel) instanceof JumpInsnNode join) || join.getOpcode() != Opcodes.GOTO) return false;
+        AbstractInsnNode ordinal = nextInstruction(branch.label);
+        if (ordinal != null && ordinal.getOpcode() == Opcodes.CHECKCAST) ordinal = nextInstruction(ordinal);
+        if (!(ordinal instanceof MethodInsnNode enumCall) || !enumCall.owner.equals("java/lang/Enum")
+            || !enumCall.name.equals("ordinal") || !enumCall.desc.equals("()I")) return false;
+        return nextInstruction(ordinal) instanceof MethodInsnNode changed
+            && nextInstruction(join.label) == changed && changed.owner.equals("androidx/compose/runtime/Composer")
+            && changed.name.equals("changed") && changed.desc.equals("(I)Z");
+    }
+
+    private static AbstractInsnNode nextInstruction(AbstractInsnNode insn) {
+        AbstractInsnNode next = insn.getNext();
+        while (next != null && next.getOpcode() < 0) next = next.getNext();
+        return next;
     }
 
     // A tail suspend call duplicates its result, compares it to the marker and returns the
@@ -120,12 +167,35 @@ final class GeneratedCode {
 
     /** A mask by its name, or an int kept in a local of its own, by what was stored there. */
     private boolean generated(VarInsnNode load, Set<AbstractInsnNode> seen) {
-        if (MASK.matcher(nameOf(load)).matches()) return true;
-        for (AbstractInsnNode store : storesTo(load)) {
+        Set<AbstractInsnNode> stores = storesTo(load);
+        if (MASK.matcher(nameOf(load)).matches() || composerMaskSlots.contains(load.var) && stores.isEmpty()) return true;
+        for (AbstractInsnNode store : stores) {
             if (!seen.add(store)) continue;
             if (store.getOpcode() == Opcodes.ISTORE && takesGenerated(store, seen)) return true;
         }
         return false;
+    }
+
+    // Some Compose versions omit the default mask from the local variable table. App arguments
+    // are before the compiler's $composer argument. Only trailing int arguments are masks.
+    private static Set<Integer> composerMaskSlots(MethodNode method) {
+        if (method.localVariables == null) return Set.of();
+        Set<Integer> masks = new HashSet<>();
+        boolean composer = false;
+        int slot = (method.access & Opcodes.ACC_STATIC) == 0 ? 1 : 0;
+        for (Type type : Type.getArgumentTypes(method.desc)) {
+            if (composer) {
+                if (!type.equals(Type.INT_TYPE)) return Set.of();
+                masks.add(slot);
+            } else if (type.getDescriptor().equals("Landroidx/compose/runtime/Composer;")) {
+                int currentSlot = slot;
+                composer = method.localVariables.stream().anyMatch(local ->
+                    local.index == currentSlot && local.name.equals("$composer")
+                );
+            }
+            slot += type.getSize();
+        }
+        return masks;
     }
 
     /**

@@ -28,6 +28,18 @@ public class PresentationOnlyTest {
         assertFalse(PresentationOnly.callIsVisual(timer, method, call("android/view/WindowManager", "updateViewLayout", "(Ljava/lang/Object;)V")));
     }
 
+    @Test
+    public void aBlankLoadingBoxDoesNotHideAnAppScreen() {
+        String app = "com/astrovm/gripmaxxer/ui/GripmaxxerAppKt";
+        String boxOwner = "androidx/compose/foundation/layout/BoxKt";
+        MethodNode screens = new MethodNode();
+        screens.name = "Screens";
+        assertTrue(PresentationOnly.callIsVisual(app, screens,
+            call(boxOwner, "Box", "(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;I)V")));
+        assertFalse(PresentationOnly.callIsVisual(app, screens, call(boxOwner, "Box",
+            "(Landroidx/compose/ui/Modifier;Landroidx/compose/ui/Alignment;ZLkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;II)V")));
+    }
+
     private static boolean iconIsVisual(String description) {
         MethodNode method = new MethodNode(Opcodes.ACC_STATIC, "History", "()V", null, null);
         method.visitInsn(Opcodes.ACONST_NULL); // ImageVector

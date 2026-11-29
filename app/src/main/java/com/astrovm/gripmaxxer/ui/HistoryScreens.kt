@@ -58,7 +58,8 @@ fun summary(exercise: Exercise, workout: Workout): String {
 @Composable
 fun HistoryScreen(viewModel: MainViewModel) {
     val history by viewModel.history.collectAsStateWithLifecycle()
-    val workouts = (history as? Loadable.Ready)?.value ?: return
+    if (history == Loadable.Loading) return
+    val workouts = history.loadedValue.orEmpty()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -133,8 +134,8 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     // Adding a set: first pick the exercise, then fill in the editor.
     var picking by rememberSaveable { mutableStateOf(false) }
-    var adding by rememberSaveable { mutableStateOf<Exercise?>(null) }
-    var addKey by rememberSaveable { mutableStateOf("") }
+    // Keep the editor's identity and exercise together across recreation.
+    var adding by rememberSaveable { mutableStateOf<Pair<String, Exercise>?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val deleteSet = rememberDeleteWithUndo(viewModel, snackbar)
     val current = workout ?: return
@@ -147,8 +148,7 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
 
     fun startAdding(exercise: Exercise) {
         picking = false
-        addKey = UUID.randomUUID().toString()
-        adding = exercise
+        adding = UUID.randomUUID().toString() to exercise
     }
 
     Box(
@@ -204,9 +204,10 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
                     )
                 }
             }
-            val newExercise = adding
+            val draft = adding
             when {
-                newExercise != null -> item(key = addKey) {
+                draft != null -> item(key = draft.first) {
+                    val newExercise = draft.second
                     SetEditor(
                         exercise = newExercise,
                         existing = null,

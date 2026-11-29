@@ -21,6 +21,11 @@ import com.astrovm.gripmaxxer.camera.CameraFrame
 import com.astrovm.gripmaxxer.tracking.Exercise
 import com.astrovm.gripmaxxer.tracking.Pose
 import com.astrovm.gripmaxxer.tracking.Poses
+import io.mockk.every
+import io.mockk.spyk
+import io.mockk.verify
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -54,8 +59,8 @@ class WorkoutUiTest : UiTestBase() {
         advance()
     }
 
-    private fun startWorkout(exercise: String) {
-        launch()
+    private fun startWorkout(exercise: String, configure: (MainViewModel) -> MainViewModel = { it }) {
+        launch(configure)
         waitForText("Start", substring = true)
         compose.onNodeWithText(exercise).tap()
         compose.onNodeWithText("Start $exercise").tap()
@@ -65,10 +70,13 @@ class WorkoutUiTest : UiTestBase() {
 
     @Test
     fun theWorkoutClockShowsElapsedTimeAndSetsKeepTheirOrder() {
-        startWorkout("Pull-up")
-        waitForText("0:0", substring = true)
+        val clock = MutableStateFlow(0L)
+        startWorkout("Pull-up") { model -> spyk(model).also { fake -> every { fake.clock } returns clock } }
+        val workout = runBlocking { requireNotNull(container.workouts.active.first()) }
+        clock.value = workout.startedAtMs + 65_000
+        waitForText("1:05")
         compose.onNodeWithText("Sets").assertExists()
-        val id = runBlocking { requireNotNull(container.workouts.active.first()).id }
+        val id = workout.id
         runBlocking {
             container.workouts.addSet(id, Exercise.PULL_UP, reps = 6, durationMs = 0, completedAtMs = 1_000)
             container.workouts.addSet(id, Exercise.PULL_UP, reps = 9, durationMs = 0, completedAtMs = 2_000)
@@ -238,7 +246,9 @@ class WorkoutUiTest : UiTestBase() {
         startWorkout("Push-up")
         compose.onNodeWithText("Add set").tap()
         compose.onNodeWithText("Save").assertIsNotEnabled()
-        field("Reps").type("12x")
+        field("Reps").type("0")
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        field("0").type("12x")
         field("Seconds").type("30")
         compose.onNodeWithText("Save").tap()
         waitForText("12 reps")
@@ -252,7 +262,7 @@ class WorkoutUiTest : UiTestBase() {
         // Switching exercise labels sets from the old one.
         compose.onNodeWithText("Squat").tap()
         waitUntil { container.controller.live.value.exercise == Exercise.SQUAT }
-        waitForText("Push-up")
+        compose.onNode(hasText("15 reps") and hasText("Push-up")).assertExists()
 
         compose.onNodeWithText("15 reps").tap()
         compose.onNodeWithText("Cancel").tap()
@@ -284,6 +294,7 @@ class WorkoutUiTest : UiTestBase() {
         field("Reps").type("8")
         field("Seconds").performImeAction()
         waitForText("8 reps")
+        compose.onNode(hasText("8 reps") and hasText("0:00")).assertDoesNotExist()
         assertEquals(0L, runBlocking { container.workouts.active.first() }!!.sets.last().durationMs)
     }
 
@@ -327,6 +338,8 @@ class WorkoutUiTest : UiTestBase() {
     fun changingTabsMarksOnlyTheCurrentTabAsSelected() {
         launch()
         waitForText("Start", substring = true)
+        compose.onNode(hasText("Dead hang") and hasText("Hold")).assertExists()
+        compose.onNode(hasText("Pull-up") and hasText("Reps")).assertExists()
         compose.onNode(isSelected() and hasText("Workout")).assertIsSelected()
         compose.onNodeWithText("History").tap()
         waitForText("Finished workouts show up here")
@@ -338,6 +351,24 @@ class WorkoutUiTest : UiTestBase() {
         compose.onNode(isSelected() and hasText("History")).assertDoesNotExist()
         compose.onNodeWithText("Workout").tap()
         waitForText("Start", substring = true)
+    }
+
+    @Test
+    fun confirmingDiscardClosesTheDialogWhileTheSaveIsPending() {
+        val pending = Job()
+        launch { model -> spyk(model).also { fake -> every { fake.finishWorkout() } returns pending } }
+        try {
+            waitForText("Start Dead hang")
+            compose.onNodeWithText("Start Dead hang").tap()
+            waitForText("Finish")
+            compose.onNodeWithText("Finish").tap()
+            compose.onNodeWithText("Discard").tap()
+            compose.onNodeWithText("Discard").assertDoesNotExist()
+            compose.onNodeWithText("Finish").assertExists()
+            verify(exactly = 1) { viewModel.finishWorkout() }
+        } finally {
+            pending.cancel()
+        }
     }
 
     @Test

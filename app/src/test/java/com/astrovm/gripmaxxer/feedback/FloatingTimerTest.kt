@@ -311,4 +311,21 @@ class FloatingTimerTest {
         assertEquals(context.resources.displayMetrics.heightPixels - 200, params().y)
         timer.hide()
     }
+
+    @Test
+    fun growthUsesTheOldWidthToChooseWhichEdgeToKeep() = withMovementWindow {
+        val timer = timer()
+        timer.show()
+        shownView().layout(15, 0, 55, 200)
+        val x = screenWidth / 2 - 21
+        touch(MotionEvent.ACTION_DOWN, 100f, 100f)
+        touch(MotionEvent.ACTION_MOVE, 100f + x - margin, 100f)
+        assertEquals(x, params().x)
+
+        // The old 40 px timer is on the left. The new width must not move its left edge.
+        shownView().layout(15, 0, 85, 200)
+        assertEquals(x, params().x)
+        touch(MotionEvent.ACTION_CANCEL, 100f, 100f)
+        timer.hide()
+    }
 }

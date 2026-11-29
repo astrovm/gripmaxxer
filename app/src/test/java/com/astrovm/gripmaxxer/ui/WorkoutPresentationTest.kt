@@ -14,15 +14,23 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class WorkoutPresentationTest {
     @Test
+    fun aLoadingWorkoutAndAReadyEmptyWorkoutHaveNoValue() {
+        val loading: Loadable<String?> = Loadable.Loading
+        assertNull(loading.loadedValue)
+        assertNull(Loadable.Ready<String?>(null).loadedValue)
+        assertEquals("open workout", Loadable.Ready("open workout").loadedValue)
+    }
+
+    @Test
     fun cameraErrorsAndPocketModeTakePriorityOverAnOldFrame() {
         val image = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
         val frame = CameraFrame(null, 100L, 4, 4, image)
         val pocket = LiveState(inPocket = true)
-        assertEquals(CameraPanel.Error("Camera unavailable"), cameraPanel(pocket.copy(error = "Camera unavailable"), frame))
-        assertEquals(CameraPanel.Pocket, cameraPanel(pocket, frame))
-        assertEquals(CameraPanel.Preview(frame), cameraPanel(LiveState(), frame))
-        assertEquals(CameraPanel.Starting, cameraPanel(LiveState(), CameraFrame(null, 100L, 4, 4, null)))
-        assertEquals(CameraPanel.Starting, cameraPanel(LiveState(), null))
+        assertEquals(CameraPanel.ERROR, cameraPanel(pocket.copy(error = "Camera unavailable"), frame))
+        assertEquals(CameraPanel.POCKET, cameraPanel(pocket, frame))
+        assertEquals(CameraPanel.PREVIEW, cameraPanel(LiveState(), frame))
+        assertEquals(CameraPanel.STARTING, cameraPanel(LiveState(), CameraFrame(null, 100L, 4, 4, null)))
+        assertEquals(CameraPanel.STARTING, cameraPanel(LiveState(), null))
     }
 
     @Test

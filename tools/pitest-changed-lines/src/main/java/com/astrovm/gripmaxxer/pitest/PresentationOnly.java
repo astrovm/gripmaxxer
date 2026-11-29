@@ -34,6 +34,12 @@ final class PresentationOnly {
         if (owner.equals("com/astrovm/gripmaxxer/MainActivity") && method.name.equals("onCreate")
             && call.owner.equals("androidx/activity/EdgeToEdge") && call.name.equals("enable")) return true;
         if (!owner.startsWith("com/astrovm/gripmaxxer/ui/")) return false;
+        // The selected accent already exposes its state on the swatch. This draws its check mark.
+        if (owner.endsWith("/ProfileScreenKt") && method.name.equals("AccentPicker")
+            && call.owner.equals(owner) && call.name.equals("SelectedAccentMark")) return true;
+        // This balances the empty space in the last row. It never adds or removes an exercise.
+        if (owner.endsWith("/WorkoutScreensKt") && method.name.equals("ExerciseGrid")
+            && call.owner.equals(owner) && call.name.equals("BalanceExerciseRow")) return true;
         // An icon with no spoken description only decorates the neighboring text or control.
         if (call.owner.equals("androidx/compose/material3/IconKt") && call.name.startsWith("Icon-")) {
             return passesLiteralNull(owner, method, call, 1);
@@ -44,10 +50,11 @@ final class PresentationOnly {
             && call.owner.equals("androidx/compose/material3/SwitchKt") && call.name.equals("Switch")) {
             return passesLiteralNull(owner, method, call, 1);
         }
-        // This no-content box is the colored dot next to the live status text.
-        return owner.endsWith("/WorkoutScreensKt") && method.name.equals("StatusLine")
+        // These no-content boxes draw only the status dot and the loading screen's background.
+        return (owner.endsWith("/WorkoutScreensKt") && method.name.equals("StatusLine")
+                || owner.endsWith("/GripmaxxerAppKt") && method.name.equals("Screens"))
             && call.owner.equals("androidx/compose/foundation/layout/BoxKt") && call.name.equals("Box")
-            && call.desc.startsWith("(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;");
+            && call.desc.equals("(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;I)V");
     }
 
     private static boolean marked(MethodNode method) {

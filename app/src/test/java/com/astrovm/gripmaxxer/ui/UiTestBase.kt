@@ -95,8 +95,8 @@ abstract class UiTestBase {
         settings.setVoiceCues(true)
     }
 
-    protected fun launch() {
-        viewModel = MainViewModel(container) { access }
+    protected fun launch(configure: (MainViewModel) -> MainViewModel = { it }) {
+        viewModel = configure(MainViewModel(container) { access })
         compose.setContent {
             hostView = LocalView.current
             CompositionLocalProvider(

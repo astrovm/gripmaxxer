@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,6 +76,7 @@ import com.astrovm.gripmaxxer.camera.CameraFrame
 import com.astrovm.gripmaxxer.tracking.Exercise
 import com.astrovm.gripmaxxer.tracking.LiveState
 import com.astrovm.gripmaxxer.ui.theme.stateColor
+import com.astrovm.gripmaxxer.ui.theme.PresentationOnly
 import java.util.UUID
 
 @Composable
@@ -192,10 +194,16 @@ private fun ExerciseGrid(exercises: List<Exercise>, selected: Exercise, onSelect
                 for (exercise in row) {
                     ExerciseCard(exercise, exercise == selected, Modifier.weight(1f)) { onSelect(exercise) }
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+                BalanceExerciseRow(row.size)
             }
         }
     }
+}
+
+@PresentationOnly
+@Composable
+private fun RowScope.BalanceExerciseRow(size: Int) {
+    if (size == 1) Spacer(Modifier.weight(1f))
 }
 
 @Composable
@@ -392,17 +400,13 @@ private fun WorkoutClock(startedAtMs: Long, now: Long, modifier: Modifier) {
 
 internal fun elapsedSince(now: Long, startedAtMs: Long?): Long? = startedAtMs?.let { now - it }
 
-internal sealed interface CameraPanel {
-    data class Error(val message: String) : CameraPanel
-    data object Pocket : CameraPanel
-    data class Preview(val frame: CameraFrame) : CameraPanel
-    data object Starting : CameraPanel
-}
+internal enum class CameraPanel { ERROR, POCKET, PREVIEW, STARTING }
 
-internal fun cameraPanel(live: LiveState, frame: CameraFrame?): CameraPanel {
-    live.error?.let { return CameraPanel.Error(it) }
-    if (live.inPocket) return CameraPanel.Pocket
-    return frame?.takeIf { it.image != null }?.let { CameraPanel.Preview(it) } ?: CameraPanel.Starting
+internal fun cameraPanel(live: LiveState, frame: CameraFrame?): CameraPanel = when {
+    live.error != null -> CameraPanel.ERROR
+    live.inPocket -> CameraPanel.POCKET
+    frame?.image != null -> CameraPanel.PREVIEW
+    else -> CameraPanel.STARTING
 }
 
 internal data class WorkoutNote(val text: String, val rest: Boolean)
@@ -442,17 +446,16 @@ private fun LivePanel(
                 .heightIn(min = 120.dp, max = 220.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val panel = cameraPanel(live, frame)
-            when {
-                panel is CameraPanel.Error -> Column(
+            when (cameraPanel(live, frame)) {
+                CameraPanel.ERROR -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ErrorLine(panel.message)
+                    ErrorLine(live.error.orEmpty())
                     OutlinedButton(onClick = onRetry) { Text("Try again") }
                 }
 
-                panel == CameraPanel.Pocket -> Row(
+                CameraPanel.POCKET -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -460,11 +463,13 @@ private fun LivePanel(
                     Text("Counting from your pocket", color = colors.onSurfaceVariant)
                 }
 
-                panel is CameraPanel.Preview -> CameraPreview(
-                    panel.frame,
-                    stateColor(live.inSet, colors.primary, colors.onSurfaceVariant),
-                    Modifier.clip(MaterialTheme.shapes.large),
-                )
+                CameraPanel.PREVIEW -> frame?.let {
+                    CameraPreview(
+                        it,
+                        stateColor(live.inSet, colors.primary, colors.onSurfaceVariant),
+                        Modifier.clip(MaterialTheme.shapes.large),
+                    )
+                }
 
                 else -> Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -483,10 +488,13 @@ private fun LivePanel(
         )
         StatusLine(live, exercise)
         for (note in workoutNotes(restMs, stats, exercise)) {
-            IconLine(if (note.rest) Icons.Outlined.Timer else Icons.Outlined.EmojiEvents, note.text)
+            IconLine(noteIcon(note.rest), note.text)
         }
     }
 }
+
+@PresentationOnly
+private fun noteIcon(rest: Boolean): ImageVector = if (rest) Icons.Outlined.Timer else Icons.Outlined.EmojiEvents
 
 @Composable
 private fun IconLine(icon: ImageVector, text: String) {
