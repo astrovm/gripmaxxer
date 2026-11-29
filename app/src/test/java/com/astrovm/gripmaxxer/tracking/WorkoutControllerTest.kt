@@ -152,6 +152,29 @@ class WorkoutControllerTest {
     }
 
     @Test
+    fun aMissingPoseIsStillVisibleForLessThanOneSecond() = runBlocking {
+        controller.start(Exercise.PUSH_UP)
+        controller.onFrame(Poses.armsStraight, 100)
+        controller.onFrame(null, 1099)
+        assertTrue(controller.live.value.personVisible)
+        controller.onFrame(null, 1100)
+        assertFalse(controller.live.value.personVisible)
+    }
+
+    @Test
+    fun stoppingTheCameraSavesTheSetWithoutFinishingTheWorkout() = runBlocking {
+        controller.start(Exercise.DEAD_HANG)
+        feed(Poses.deadHang, 10_000)
+        controller.stopTracking()
+        val open = withTimeout(5_000) { requireNotNull(workouts.active.first { it?.sets?.isNotEmpty() == true }) }
+        assertEquals(Exercise.DEAD_HANG, open.sets.single().exercise)
+        assertTrue(open.sets.single().durationMs > 0)
+        assertEquals(1, cameraStops)
+        assertFalse(controller.live.value.tracking)
+        assertTrue(workouts.history.first().isEmpty())
+    }
+
+    @Test
     fun silentWhenSoundsAreOff() = runBlocking {
         settings.setRepSound(false)
         settings.setVoiceCues(false)

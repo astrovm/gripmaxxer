@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -310,6 +311,9 @@ class WorkoutUiTest : UiTestBase() {
         startWorkout("Active hang")
         compose.onNodeWithText("Add set").tap()
         assertTrue(compose.onAllNodes(hasText("Reps")).fetchSemanticsNodes().isEmpty())
+        field("Seconds").type("0")
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        field("0").type("")
         field("Seconds").type("45")
         compose.onNodeWithText("Save").tap()
         waitForText("0:45")
@@ -317,6 +321,23 @@ class WorkoutUiTest : UiTestBase() {
         compose.onNodeWithText("Add set").tap()
         compose.onNodeWithText("Cancel").tap()
         compose.onNodeWithText("New Active hang set").assertDoesNotExist()
+    }
+
+    @Test
+    fun changingTabsMarksOnlyTheCurrentTabAsSelected() {
+        launch()
+        waitForText("Start", substring = true)
+        compose.onNode(isSelected() and hasText("Workout")).assertIsSelected()
+        compose.onNodeWithText("History").tap()
+        waitForText("Finished workouts show up here")
+        compose.onNode(isSelected() and hasText("History")).assertIsSelected()
+        compose.onNodeWithText("Profile").tap()
+        waitForText("Beep on each rep")
+        compose.onNode(isSelected() and hasText("Profile")).assertIsSelected()
+        compose.onNode(isSelected() and hasText("Workout")).assertDoesNotExist()
+        compose.onNode(isSelected() and hasText("History")).assertDoesNotExist()
+        compose.onNodeWithText("Workout").tap()
+        waitForText("Start", substring = true)
     }
 
     @Test

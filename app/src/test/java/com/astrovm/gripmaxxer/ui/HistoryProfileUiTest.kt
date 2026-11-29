@@ -59,10 +59,16 @@ class HistoryProfileUiTest : UiTestBase() {
 
     @Test
     fun historySummarizesEachExercise() {
-        finishedWorkout()
+        val id = finishedWorkout()
         openTab("History")
         waitForText("2 sets, 14 reps")
+        val startedAt = runBlocking { requireNotNull(container.workouts.workout(id).first()).startedAtMs }
+        compose.onNodeWithText(formatDateTime(startedAt)).assertExists()
+        compose.onNodeWithText("2:05").assertExists()
+        compose.onNodeWithText("Pull-up").assertExists()
+        compose.onNodeWithText("Dead hang").assertExists()
         compose.onNodeWithText("1 set, 1:01").assertExists()
+        compose.onAllNodesWithText("History", useUnmergedTree = true).assertCountEquals(2)
     }
 
     @Test
@@ -78,6 +84,7 @@ class HistoryProfileUiTest : UiTestBase() {
         compose.onNodeWithText("2", useUnmergedTree = true).assertExists()
 
         compose.onNodeWithText("8 reps").tap()
+        compose.onNode(hasSetTextAction() and hasText("30")).assertExists()
         compose.onNode(hasSetTextAction() and hasText("8"))
             .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("10")) }
         advance()
@@ -111,8 +118,10 @@ class HistoryProfileUiTest : UiTestBase() {
         scrollTo("Squat")
         compose.onNodeWithText("Squat").tap()
         waitForText("New Squat set")
-        compose.onNodeWithText("Cancel").tap()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        advance()
         compose.onNodeWithText("New Squat set").assertDoesNotExist()
+        assertEquals(id, viewModel.openWorkoutId.value)
 
         // Back closes the picker, not the workout.
         scrollTo("Add set")
@@ -155,6 +164,25 @@ class HistoryProfileUiTest : UiTestBase() {
         }
         waitForText("1 set, 6 reps")
         compose.onNode(hasSetTextAction() and hasText("17")).assertExists()
+    }
+
+    @Test
+    fun undoAppliesToTheMostRecentDeletion() {
+        val id = finishedWorkout()
+        openTab("History")
+        waitForText("2 sets, 14 reps")
+        compose.onNodeWithText("2 sets, 14 reps").tap()
+        waitForText("8 reps")
+        for (reps in listOf(8, 6)) {
+            compose.onNodeWithText("$reps reps").tap()
+            compose.onNodeWithText("Delete").tap()
+            waitUntil { compose.onAllNodesWithText("$reps reps").fetchSemanticsNodes().isEmpty() }
+            waitForText("Undo")
+        }
+        compose.onNodeWithText("Undo").tap()
+        waitForText("6 reps")
+        val saved = runBlocking { requireNotNull(container.workouts.workout(id).first()) }
+        assertEquals(listOf(0, 6), saved.sets.map { it.reps }.sorted())
     }
 
     @Test

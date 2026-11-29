@@ -442,8 +442,9 @@ private fun LivePanel(
                 .heightIn(min = 120.dp, max = 220.dp),
             contentAlignment = Alignment.Center,
         ) {
-            when (val panel = cameraPanel(live, frame)) {
-                is CameraPanel.Error -> Column(
+            val panel = cameraPanel(live, frame)
+            when {
+                panel is CameraPanel.Error -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -451,7 +452,7 @@ private fun LivePanel(
                     OutlinedButton(onClick = onRetry) { Text("Try again") }
                 }
 
-                CameraPanel.Pocket -> Row(
+                panel == CameraPanel.Pocket -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -459,13 +460,13 @@ private fun LivePanel(
                     Text("Counting from your pocket", color = colors.onSurfaceVariant)
                 }
 
-                is CameraPanel.Preview -> CameraPreview(
+                panel is CameraPanel.Preview -> CameraPreview(
                     panel.frame,
                     stateColor(live.inSet, colors.primary, colors.onSurfaceVariant),
                     Modifier.clip(MaterialTheme.shapes.large),
                 )
 
-                CameraPanel.Starting -> Row(
+                else -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -76,7 +77,7 @@ class WorkoutController(
 
     init {
         // A failed write must not stop the ones queued behind it.
-        scope.launch { for (write in writes) runCatching { write() } }
+        scope.launch { writes.receiveAsFlow().collect { write -> runCatching { write() } } }
         scope.launch { settingsRepository.settings.collect { settings = it } }
     }
 
