@@ -7,10 +7,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.hardware.Sensor
+import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.ToneGenerator
 import android.media.session.MediaSession
@@ -75,6 +77,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.SensorEventBuilder
 import org.robolectric.shadows.SensorBuilder
+import org.robolectric.shadows.ShadowContextImpl
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSettings
 import org.robolectric.shadows.ShadowTextToSpeech
@@ -435,6 +438,35 @@ class TrackingServiceTest {
         idle()
         assertEquals(Lifecycle.State.DESTROYED, service.get().lifecycle.currentState)
         assertFalse(listensForScreenOff())
+    }
+
+    @Test
+    fun stoppingInPocketDoesNotSwitchTheCameraModeAgain() {
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        shadowOf(app.getSystemService(PowerManager::class.java)).turnScreenOn(false)
+        val accelerometer = SensorBuilder.newBuilder().setType(Sensor.TYPE_ACCELEROMETER).build()
+        val motion = slot<SensorEventListener>()
+        val manager = mockk<SensorManager>(relaxed = true) {
+            every { getDefaultSensor(Sensor.TYPE_ACCELEROMETER) } returns accelerometer
+            every { getDefaultSensor(Sensor.TYPE_PROXIMITY) } returns null
+            every { registerListener(capture(motion), accelerometer, SensorManager.SENSOR_DELAY_GAME) } returns true
+        }
+        startWorkout(Exercise.DEAD_HANG)
+        val context = Shadow.extract<ShadowContextImpl>(app.baseContext)
+        context.setSystemService(Context.SENSOR_SERVICE, manager)
+        try {
+            val service = service()
+            idle()
+            val listener = motion.captured
+            service.destroyService()
+            idle()
+
+            // Stopping the workout emits a new mode. The service is closing, so it must only
+            // release the listener it holds, not run the camera-mode transition as well.
+            verify(exactly = 1) { manager.unregisterListener(listener) }
+        } finally {
+            context.setSystemService(Context.SENSOR_SERVICE, sensors)
+        }
     }
 
     @Test
