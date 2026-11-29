@@ -167,7 +167,33 @@ val robolectricJvmArgs = listOf(
     "--add-opens=java.base/java.io=ALL-UNNAMED",
 )
 
+// The Android runtime the tests run on, fetched by Gradle with its caches rather than by Robolectric
+// as the tests run: the weekly mutation run starts 16 jobs at once, and Maven Central refused their
+// downloads with HTTP 429. Add a level here when a test needs another SDK.
+val robolectricRuntimes = files(
+    listOf("16-robolectric-13921718-2-i7").map {
+        configurations.detachedConfiguration(dependencies.create("org.robolectric:android-all-instrumented:$it")).apply { isTransitive = false }
+    }
+)
+val robolectricDepsFile = layout.buildDirectory.file("robolectric-deps.properties")
+
+// Where each runtime is, for Robolectric to read; one it isn't told of fails the tests, not fetched.
+val robolectricDeps = tasks.register("robolectricDeps") {
+    val runtimes = robolectricRuntimes
+    val out = robolectricDepsFile
+    inputs.files(runtimes)
+    outputs.file(out)
+    doLast {
+        // Keyed by each one's coordinates, their colons escaped, as a properties file reads one as "=".
+        out.get().asFile.writeText(runtimes.files.sortedBy { it.name }.joinToString("") {
+            "org.robolectric\\:android-all-instrumented\\:${it.name.removePrefix("android-all-instrumented-").removeSuffix(".jar")}=${it.absolutePath}\n"
+        })
+    }
+}
+
 tasks.withType<Test>().configureEach {
+    dependsOn(robolectricDeps)
+    systemProperty("robolectric-deps.properties", robolectricDepsFile.get().asFile.path)
     jvmArgs(robolectricJvmArgs)
     testLogging {
         events("failed")
@@ -213,7 +239,7 @@ pitest {
     // Each mutant's classes are loaded again, and their adapters and stubs fill the JIT's small code
     // heap for them long before the Java heap fills, which PIT reports as a MEMORY_ERROR. One code
     // cache, unsplit, gives them the room.
-    jvmArgs.set(robolectricJvmArgs + listOf("-Xmx3g", "-XX:-SegmentedCodeCache", "-XX:ReservedCodeCacheSize=512m"))
+    jvmArgs.set(robolectricJvmArgs + listOf("-Xmx3g", "-XX:-SegmentedCodeCache", "-XX:ReservedCodeCacheSize=512m", "-Drobolectric-deps.properties=" + robolectricDepsFile.get().asFile.path))
 }
 
 // After the plugin's own setup, which gives the tests only what they compile against.
@@ -222,6 +248,7 @@ afterEvaluate {
         providers.gradleProperty("mutateLines").orNull?.let {
             inputs.file(it).withPathSensitivity(PathSensitivity.NONE)
         }
+        dependsOn(robolectricDeps)
         // What the unit tests run with, like the app's resources, which Robolectric reads. The app's own
         // classes come from the folders PIT mutates, not the jar the tests get, or PIT finds nothing to mutate.
         additionalClasspath.setFrom(
