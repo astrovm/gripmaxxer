@@ -10,12 +10,12 @@ plugins {
 
 fun Project.gitOutput(vararg args: String): String? {
     return try {
-        val process = ProcessBuilder(listOf("git", *args))
-            .directory(rootDir)
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-        if (process.waitFor() == 0) output.ifEmpty { null } else null
+        val process = providers.exec {
+            commandLine("git", *args)
+            workingDir(rootDir)
+            isIgnoreExitValue = true
+        }
+        if (process.result.get().exitValue == 0) process.standardOutput.asText.get().trim().ifEmpty { null } else null
     } catch (_: Exception) {
         null
     }
@@ -166,6 +166,7 @@ configurations.matching { it.isCanBeResolved }.configureEach {
 val robolectricJvmArgs = listOf(
     "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
     "--add-opens=java.base/java.io=ALL-UNNAMED",
+    "--enable-native-access=ALL-UNNAMED",
 )
 
 // The Android runtime the tests run on, fetched by Gradle with its caches rather than by Robolectric

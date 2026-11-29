@@ -342,7 +342,8 @@ class TrackingService : LifecycleService() {
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java)
-        // Default importance keeps it out of the collapsed "Silent" section. It still makes no sound.
+        // Default importance keeps it out of the collapsed "Silent" section.
+        // A new channel already has vibration off. Clear its default sound and badge.
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.notification_channel),
@@ -350,7 +351,6 @@ class TrackingService : LifecycleService() {
         ).apply {
             setShowBadge(false)
             setSound(null, null)
-            enableVibration(false)
         }
         manager.createNotificationChannel(channel)
         manager.deleteNotificationChannel(OLD_CHANNEL_ID)

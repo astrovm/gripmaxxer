@@ -14,6 +14,7 @@ import com.astrovm.gripmaxxer.tracking.Joint
 import com.astrovm.gripmaxxer.tracking.Point
 import com.google.android.gms.tasks.Tasks
 import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.SettableFuture
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.pose.Pose as MlPose
 import com.google.mlkit.vision.pose.PoseDetection
@@ -171,6 +172,22 @@ class PoseCameraTest {
         assertNotNull(useCases.captured)
         camera.stop()
         verify(exactly = 2) { provider.unbindAll() }
+    }
+
+    @Test
+    fun stoppingBeforeTheProviderIsReadyDoesNotBindTheCamera() {
+        val pending = SettableFuture.create<ProcessCameraProvider>()
+        mockkObject(ProcessCameraProvider.Companion)
+        every { ProcessCameraProvider.getInstance(any()) } returns pending
+        val camera = camera()
+        camera.start(mockk()) { throw AssertionError("Stopped camera reported an error", it) }
+        camera.stop()
+        val provider = mockk<ProcessCameraProvider>(relaxed = true)
+        pending.set(provider)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        verify(exactly = 0) { provider.bindToLifecycle(any(), any(), any<UseCase>()) }
+        verify(exactly = 0) { provider.unbindAll() }
     }
 
     @Test

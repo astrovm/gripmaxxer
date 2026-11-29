@@ -65,6 +65,8 @@ class PoseCamera(
     fun start(owner: LifecycleOwner, onError: (Throwable) -> Unit) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            // Stop can run before CameraX supplies the provider. Do not bind a stale camera.
+            if (stopped) return@addListener
             runCatching {
                 val cameraProvider = future.get()
                 provider = cameraProvider
