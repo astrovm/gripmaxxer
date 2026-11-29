@@ -7,9 +7,10 @@ import android.speech.tts.TextToSpeech
 import java.util.Locale
 
 /** Beeps on reps and reads hold times out loud. */
-class Cues(context: Context) {
+class Cues internal constructor(context: Context, createTone: () -> ToneGenerator) {
+    constructor(context: Context) : this(context, { ToneGenerator(AudioManager.STREAM_MUSIC, 80) })
 
-    private val tone = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 80) }.getOrNull()
+    private val tone = runCatching(createTone).getOrNull()
 
     @Volatile
     private var ttsReady = false

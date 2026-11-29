@@ -9,11 +9,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,7 +54,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,8 +72,12 @@ import androidx.core.content.ContextCompat
 import com.astrovm.gripmaxxer.data.ExerciseStats
 import com.astrovm.gripmaxxer.data.Settings
 import com.astrovm.gripmaxxer.data.Workout
+import com.astrovm.gripmaxxer.camera.CameraFrame
 import com.astrovm.gripmaxxer.tracking.Exercise
 import com.astrovm.gripmaxxer.tracking.LiveState
+import com.astrovm.gripmaxxer.ui.theme.stateColor
+import com.astrovm.gripmaxxer.ui.theme.PresentationOnly
+import java.util.UUID
 
 @Composable
 fun StartWorkoutScreen(viewModel: MainViewModel, settings: Settings) {
@@ -86,7 +90,7 @@ fun StartWorkoutScreen(viewModel: MainViewModel, settings: Settings) {
         viewModel.startWorkout(selected)
     }
     val start = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !canNotify(context)) {
+        if (supportsNotificationPermission(Build.VERSION.SDK_INT) && !canNotify(context)) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             viewModel.startWorkout(selected)
@@ -166,6 +170,8 @@ fun StartWorkoutScreen(viewModel: MainViewModel, settings: Settings) {
 }
 
 /** The workout notification needs permission on Android 13 and up. */
+internal fun supportsNotificationPermission(sdk: Int): Boolean = sdk >= Build.VERSION_CODES.TIRAMISU
+
 private fun canNotify(context: android.content.Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -188,10 +194,16 @@ private fun ExerciseGrid(exercises: List<Exercise>, selected: Exercise, onSelect
                 for (exercise in row) {
                     ExerciseCard(exercise, exercise == selected, Modifier.weight(1f)) { onSelect(exercise) }
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+                BalanceExerciseRow(row.size)
             }
         }
     }
+}
+
+@PresentationOnly
+@Composable
+private fun RowScope.BalanceExerciseRow(size: Int) {
+    if (size == 1) Spacer(Modifier.weight(1f))
 }
 
 @Composable
@@ -200,15 +212,15 @@ private fun ExerciseCard(exercise: Exercise, selected: Boolean, modifier: Modifi
     Column(
         modifier
             .clip(MaterialTheme.shapes.large)
-            .background(if (selected) colors.primaryContainer else colors.surfaceContainer)
-            .border(2.dp, if (selected) colors.primary else colors.surfaceContainer, MaterialTheme.shapes.large)
-            .clickable(onClick = onClick)
+            .background(stateColor(selected, colors.primaryContainer, colors.surfaceContainer))
+            .border(2.dp, stateColor(selected, colors.primary, colors.surfaceContainer), MaterialTheme.shapes.large)
+            .selectable(selected = selected, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 14.dp),
     ) {
         Text(
             exercise.label,
             style = MaterialTheme.typography.titleMedium,
-            color = if (selected) colors.primary else colors.onSurface,
+            color = stateColor(selected, colors.primary, colors.onSurface),
         )
         Text(
             if (exercise.isHold) "Hold" else "Reps",
@@ -256,9 +268,8 @@ fun LiveWorkoutScreen(viewModel: MainViewModel, workout: Workout) {
     val now by viewModel.clock.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
-    var adding by rememberSaveable { mutableStateOf(false) }
     // Each new set gets a fresh editor, so it never shows what was typed for the last one.
-    var addCount by rememberSaveable { mutableIntStateOf(0) }
+    var adding by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val deleteSet = rememberDeleteWithUndo(viewModel, snackbar)
@@ -302,7 +313,7 @@ fun LiveWorkoutScreen(viewModel: MainViewModel, workout: Workout) {
                     live = live,
                     exercise = exercise,
                     frame = frame,
-                    restMs = restSinceMs?.let { now - it },
+                    restMs = elapsedSince(now, restSinceMs),
                     stats = stats.firstOrNull { it.exercise == exercise },
                     onRetry = viewModel::resumeTracking,
                 )
@@ -326,10 +337,7 @@ fun LiveWorkoutScreen(viewModel: MainViewModel, workout: Workout) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SectionTitle("Sets", Modifier.weight(1f))
                     TextButton(
-                        onClick = {
-                            addCount++
-                            adding = true
-                        },
+                        onClick = { adding = UUID.randomUUID().toString() },
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(4.dp))
@@ -337,17 +345,17 @@ fun LiveWorkoutScreen(viewModel: MainViewModel, workout: Workout) {
                     }
                 }
             }
-            if (adding) {
-                item(key = "new-$addCount") {
+            adding?.let { key ->
+                item(key = key) {
                     SetEditor(
                         exercise = exercise,
                         existing = null,
                         onSave = { reps, ms ->
                             viewModel.addSet(workout.id, exercise, reps, ms)
-                            adding = false
+                            adding = null
                         },
                         onDelete = null,
-                        onCancel = { adding = false },
+                        onCancel = { adding = null },
                     )
                 }
             }
@@ -390,11 +398,37 @@ private fun WorkoutClock(startedAtMs: Long, now: Long, modifier: Modifier) {
     )
 }
 
+internal fun elapsedSince(now: Long, startedAtMs: Long?): Long? = startedAtMs?.let { now - it }
+
+internal enum class CameraPanel { ERROR, POCKET, PREVIEW, STARTING }
+
+internal fun cameraPanel(live: LiveState, frame: CameraFrame?): CameraPanel = when {
+    live.error != null -> CameraPanel.ERROR
+    live.inPocket -> CameraPanel.POCKET
+    frame?.image != null -> CameraPanel.PREVIEW
+    else -> CameraPanel.STARTING
+}
+
+internal data class WorkoutNote(
+    val text: String,
+    // The note text identifies its meaning. This flag only chooses its decorative icon.
+    @get:PresentationOnly val rest: Boolean,
+)
+
+internal fun workoutNotes(restMs: Long?, stats: ExerciseStats?, exercise: Exercise): List<WorkoutNote> = buildList {
+    restMs?.let { add(WorkoutNote("Rest ${formatDuration(it)}", rest = true)) }
+    if (stats != null) {
+        val best = formatResult(exercise, stats.bestReps, stats.bestHoldMs)
+        val last = formatResult(exercise, stats.lastReps, stats.lastHoldMs)
+        add(WorkoutNote("Best $best, last time $last", rest = false))
+    }
+}
+
 @Composable
 private fun LivePanel(
     live: LiveState,
     exercise: Exercise,
-    frame: com.astrovm.gripmaxxer.camera.CameraFrame?,
+    frame: CameraFrame?,
     restMs: Long?,
     stats: ExerciseStats?,
     onRetry: () -> Unit,
@@ -416,16 +450,16 @@ private fun LivePanel(
                 .heightIn(min = 120.dp, max = 220.dp),
             contentAlignment = Alignment.Center,
         ) {
-            when {
-                live.error != null -> Column(
+            when (cameraPanel(live, frame)) {
+                CameraPanel.ERROR -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ErrorLine(live.error)
+                    ErrorLine(live.error.orEmpty())
                     OutlinedButton(onClick = onRetry) { Text("Try again") }
                 }
 
-                live.inPocket -> Row(
+                CameraPanel.POCKET -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -433,11 +467,13 @@ private fun LivePanel(
                     Text("Counting from your pocket", color = colors.onSurfaceVariant)
                 }
 
-                frame?.image != null -> CameraPreview(
-                    frame,
-                    if (live.inSet) colors.primary else colors.onSurfaceVariant,
-                    Modifier.clip(MaterialTheme.shapes.large),
-                )
+                CameraPanel.PREVIEW -> frame?.let {
+                    CameraPreview(
+                        it,
+                        stateColor(live.inSet, colors.primary, colors.onSurfaceVariant),
+                        Modifier.clip(MaterialTheme.shapes.large),
+                    )
+                }
 
                 else -> Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -452,17 +488,17 @@ private fun LivePanel(
             if (exercise.isHold) formatDuration(live.setDurationMs) else live.reps.toString(),
             style = MaterialTheme.typography.displayLarge,
             fontWeight = FontWeight.Bold,
-            color = if (live.inSet) colors.primary else colors.onSurface,
+            color = stateColor(live.inSet, colors.primary, colors.onSurface),
         )
         StatusLine(live, exercise)
-        if (restMs != null) IconLine(Icons.Outlined.Timer, "Rest ${formatDuration(restMs)}")
-        if (stats != null) {
-            val best = formatResult(exercise, stats.bestReps, stats.bestHoldMs)
-            val last = formatResult(exercise, stats.lastReps, stats.lastHoldMs)
-            IconLine(Icons.Outlined.EmojiEvents, "Best $best, last time $last")
+        for (note in workoutNotes(restMs, stats, exercise)) {
+            IconLine(noteIcon(note.rest), note.text)
         }
     }
 }
+
+@PresentationOnly
+private fun noteIcon(rest: Boolean): ImageVector = if (rest) Icons.Outlined.Timer else Icons.Outlined.EmojiEvents
 
 @Composable
 private fun IconLine(icon: ImageVector, text: String) {

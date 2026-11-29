@@ -1,6 +1,7 @@
 package com.astrovm.gripmaxxer.tracking
 
 import com.astrovm.gripmaxxer.tracking.Joint.LEFT_ELBOW
+import com.astrovm.gripmaxxer.tracking.Joint.LEFT_ANKLE
 import com.astrovm.gripmaxxer.tracking.Joint.LEFT_HIP
 import com.astrovm.gripmaxxer.tracking.Joint.LEFT_KNEE
 import com.astrovm.gripmaxxer.tracking.Joint.LEFT_SHOULDER
@@ -131,6 +132,25 @@ class PositionReaderTest {
     }
 
     @Test
+    fun losingHipsOrScaleClearsTheLastLegReading() {
+        fun losesGeometry(from: Pose): List<Pose> = listOf(
+            from.without(LEFT_HIP, RIGHT_HIP), from.without(LEFT_SHOULDER, RIGHT_SHOULDER),
+        )
+        for (gap in losesGeometry(Poses.deadHang)) {
+            val reader = LegRaiseReader()
+            assertEquals(REST, reader.read(Poses.deadHang))
+            assertNull(reader.read(gap))
+            assertEquals(PEAK, reader.read(Poses.kneesUp))
+        }
+        for (gap in losesGeometry(Poses.deadHang).map { it.without(LEFT_KNEE, RIGHT_KNEE) }) {
+            val reader = LegRaiseReader()
+            assertEquals(REST, reader.read(Poses.deadHang.without(LEFT_KNEE, RIGHT_KNEE)))
+            assertNull(reader.read(gap))
+            assertEquals(PEAK, reader.read(Poses.kneesUp.without(LEFT_KNEE, RIGHT_KNEE)))
+        }
+    }
+
+    @Test
     fun pressReadsElbows() {
         val reader = PositionReader.forExercise(Exercise.PUSH_UP)!!
         assertEquals(REST, reader.read(Poses.armsStraight))
@@ -235,5 +255,66 @@ class PositionReaderTest {
     @Test
     fun squatNeedsLegs() {
         assertNull(SquatReader().read(Poses.standing.without(LEFT_KNEE, RIGHT_KNEE)))
+    }
+
+    // Positions relative to the elbow. The fractions land on the exact degree after Float rounding.
+    private fun armAt(wristY: Float) = Poses.pose(
+        LEFT_SHOULDER to (0 to 100), LEFT_ELBOW to (0 to 0), LEFT_WRIST to (100 to wristY),
+        LEFT_HIP to (0 to 220),
+    )
+
+    @Test
+    fun pullAngleThresholdsExcludeTheirExactBoundaries() {
+        val atPeak = armAt(-8.748863f)
+        assertEquals(95f, atPeak.elbowAngle)
+        val reader = hangingReader(atPeak.without(LEFT_ELBOW))
+        assertNull(reader.read(atPeak))
+        val atRest = armAt(-142.81474f)
+        assertEquals(145f, atRest.elbowAngle)
+        assertNull(PullReader().read(atRest))
+    }
+
+    @Test
+    fun pullHandLiftThresholdsExcludeTheirExactBoundaries() {
+        fun lift(shoulderY: Int, wristY: Int) = Poses.pose(
+            LEFT_SHOULDER to (0 to shoulderY), LEFT_WRIST to (0 to wristY), LEFT_HIP to (0 to shoulderY + 100),
+        )
+        val reader = hangingReader(lift(100, -35))
+        assertNull(reader.read(lift(100, -35).without(LEFT_WRIST)))
+        assertNull(reader.read(lift(0, -35)))
+        assertNull(PullReader().read(lift(0, -90)))
+    }
+
+    @Test
+    fun pressThresholdsExcludeTheirExactBoundaries() {
+        val pushUp = armAt(-17.632694f)
+        val dip = armAt(-26.794912f)
+        val rest = armAt(-173.20497f)
+        assertEquals(100f, pushUp.elbowAngle)
+        assertEquals(105f, dip.elbowAngle)
+        assertEquals(150f, rest.elbowAngle)
+        assertNull(requireNotNull(PositionReader.forExercise(Exercise.PUSH_UP)).read(pushUp))
+        assertNull(requireNotNull(PositionReader.forExercise(Exercise.DIP)).read(dip))
+        assertNull(requireNotNull(PositionReader.forExercise(Exercise.PUSH_UP)).read(rest))
+    }
+
+    @Test
+    fun squatThresholdsExcludeTheirExactBoundaries() {
+        fun angle(ankleY: Float) = Poses.pose(
+            LEFT_HIP to (0 to -100), LEFT_KNEE to (0 to 0), LEFT_ANKLE to (25 to ankleY),
+        )
+        val atPeak = angle(9.099254f)
+        val atRest = angle(68.68689f)
+        assertEquals(110f, atPeak.kneeAngle)
+        assertEquals(160f, atRest.kneeAngle)
+        assertNull(SquatReader().read(atPeak))
+        assertNull(SquatReader().read(atRest))
+
+        fun ratio(thigh: Int, shin: Int) = Poses.pose(
+            LEFT_HIP to (0 to -thigh), RIGHT_KNEE to (0 to 0), LEFT_ANKLE to (0 to shin),
+        )
+        assertNull(SquatReader().read(ratio(45, 100)))
+        assertNull(SquatReader().read(ratio(75, 100)))
+        assertNull(SquatReader().read(ratio(50, 0)))
     }
 }

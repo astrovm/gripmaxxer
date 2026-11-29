@@ -31,6 +31,41 @@ class BarDetectorTest {
     }
 
     @Test
+    fun gripHeightScalesWithThePersonInTheFrame() {
+        for (scale in listOf(1, 2)) {
+            val detector = BarDetector()
+            // 120 px torso at 1×. Both hands must reach half a torso above the shoulders.
+            assertFalse(detector.update(wristsAt(241, scale), 1_000))
+            assertFalse(detector.update(wristsAt(241, scale), 1_400))
+            assertFalse(detector.update(wristsAt(240, scale), 1_450))
+            assertFalse(detector.update(wristsAt(240, scale), 1_749))
+            assertTrue(detector.update(wristsAt(240, scale), 1_750))
+            assertEquals(1_450L, detector.hangStartedAtMs)
+        }
+    }
+
+    @Test
+    fun aGripAtTheDropLineRestartsTheLostGripTimer() {
+        assertFalse(bar.update(Poses.deadHang, 1_000))
+        assertTrue(bar.update(Poses.deadHang, 1_300))
+        // 12 px below the shoulders is one tenth of the torso.
+        assertTrue(bar.update(wristsAt(312), 1_400))
+        assertTrue(bar.update(wristsAt(312), 1_800))
+        assertEquals(1_800L, bar.lastGripAtMs)
+        assertTrue(bar.update(null, 4_299))
+        assertFalse(bar.update(null, 4_300))
+        assertNull(bar.hangStartedAtMs)
+    }
+
+    private fun wristsAt(y: Int, scale: Int = 1): Pose {
+        val joints = Poses.deadHang.joints + mapOf(
+            Joint.LEFT_WRIST to Point(190f, y.toFloat()),
+            Joint.RIGHT_WRIST to Point(290f, y.toFloat()),
+        )
+        return Pose(joints.mapValues { (_, point) -> Point(point.x * scale, point.y * scale) })
+    }
+
+    @Test
     fun briefArmRaiseIsNotAHang() {
         feed(Poses.deadHang, 200)
         assertFalse(feed(Poses.standing, 500))

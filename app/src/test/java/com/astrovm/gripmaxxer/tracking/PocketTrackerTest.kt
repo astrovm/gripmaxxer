@@ -12,11 +12,15 @@ class PocketTrackerTest {
         val tracker = PocketTracker(exercise)
         val sets = mutableListOf<TrackedSet>()
         var beeps = 0
+        var lastRepAt = 0L
         var state = TrackerState()
         val moves = PocketMoves { motion, now ->
             state = tracker.update(motion, now)
             state.finishedSet?.let { sets += it }
-            if (state.repCounted) beeps++
+            if (state.repCounted) {
+                beeps++
+                lastRepAt = now
+            }
         }
 
         init {
@@ -30,6 +34,8 @@ class PocketTrackerTest {
         run.moves.jumpToBar()
         run.moves.still(10_000)
         assertTrue(run.state.inSet)
+        assertEquals(10_400.0, run.state.setDurationMs.toDouble(), 400.0)
+        assertEquals(0, run.beeps)
         run.moves.drop()
         assertFalse(run.state.inSet)
         val set = run.sets.single()
@@ -112,6 +118,63 @@ class PocketTrackerTest {
     }
 
     @Test
+    fun aJumpResemblingAPullUpDoesNotCountBeforeTheFirstRealRep() {
+        val run = Run(Exercise.PULL_UP)
+        // Bend for the jump, then push up without a sharp impact. The phone moves far enough
+        // to look like a pull-up before free fall confirms that this was a jump instead.
+        run.moves.lean(65f, 1_000)
+        run.moves.still(500)
+        run.moves.lean(5f, 400)
+        run.moves.push(3.5f, 300)
+        run.moves.fall(300)
+        run.moves.still(1_000)
+        assertTrue(run.state.inSet)
+        assertEquals(0, run.state.reps)
+        assertEquals(0, run.beeps)
+        run.moves.pullUp()
+        assertEquals(1, run.state.reps)
+        assertEquals(1, run.beeps)
+        run.moves.drop()
+        assertEquals(1, run.sets.single().reps)
+    }
+
+    @Test
+    fun aSecondPullUpSetCountsItsOwnFirstRepAndBeepsOnceForIt() {
+        val run = Run(Exercise.PULL_UP)
+        run.moves.pullUp()
+        run.moves.drop()
+        assertEquals(1, run.sets.single().reps)
+        run.moves.still(2_000)
+
+        run.moves.pullUp()
+        assertTrue(run.state.inSet)
+        assertEquals(1, run.state.reps)
+        assertEquals(2, run.beeps)
+        run.moves.drop()
+        assertEquals(listOf(1, 1), run.sets.map { it.reps })
+    }
+
+    @Test
+    fun movementBeforeTheHangDoesNotCountAsItsFirstPullUp() {
+        val run = Run(Exercise.PULL_UP)
+        run.moves.lean(65f, 1_000)
+        run.moves.still(500)
+        run.moves.lean(5f, 400)
+        run.moves.still(360)
+
+        // This pull-like movement starts too early. Its peak settles just as the phone has
+        // been upright long enough to start a hang, so the new set must not inherit that rep.
+        run.moves.pullUp()
+        assertTrue(run.state.inSet)
+        assertEquals(0, run.state.reps)
+        assertEquals(0, run.beeps)
+
+        run.moves.pullUp()
+        assertEquals(1, run.state.reps)
+        assertEquals(1, run.beeps)
+    }
+
+    @Test
     fun legRaises() {
         val run = Run(Exercise.HANGING_LEG_RAISE)
         run.moves.jumpToBar()
@@ -154,6 +217,34 @@ class PocketTrackerTest {
             run.moves.lean(5f, 800)
         }
         assertEquals(2, run.state.reps)
+    }
+
+    @Test
+    fun aSecondFloorSetClosesAtFiveSecondsWithoutCountingTheFirstSet() {
+        val run = Run(Exercise.SQUAT)
+        repeat(2) {
+            run.moves.lean(85f, 800)
+            run.moves.lean(5f, 800)
+        }
+        run.moves.still(6_000)
+        assertEquals(2, run.sets.single().reps)
+
+        repeat(2) {
+            run.moves.lean(85f, 800)
+            run.moves.lean(5f, 800)
+        }
+        assertTrue(run.state.inSet)
+        assertEquals(2, run.state.reps)
+        assertEquals(2_700.0, run.state.setDurationMs.toDouble(), 400.0)
+        val lastRepAt = run.lastRepAt
+        run.moves.now = lastRepAt + 4_999
+        run.moves.still(20)
+        assertTrue(run.state.inSet)
+        run.moves.now = lastRepAt + 5_000
+        run.moves.still(20)
+        assertFalse(run.state.inSet)
+        assertEquals(listOf(2, 2), run.sets.map { it.reps })
+        assertEquals(lastRepAt + 5_000, run.sets.last().endedAtMs)
     }
 
     @Test

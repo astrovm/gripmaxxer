@@ -14,6 +14,7 @@ import com.astrovm.gripmaxxer.tracking.Joint
 import com.astrovm.gripmaxxer.tracking.Point
 import com.google.android.gms.tasks.Tasks
 import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.SettableFuture
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.pose.Pose as MlPose
 import com.google.mlkit.vision.pose.PoseDetection
@@ -46,6 +47,7 @@ class PoseCameraTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val detector = mockk<PoseDetector>(relaxed = true)
     private val frames = LinkedBlockingQueue<CameraFrame>()
+    private val cameras = mutableListOf<PoseCamera>()
     private var wantsImage = false
 
     @Before
@@ -56,9 +58,20 @@ class PoseCameraTest {
     }
 
     @After
-    fun tearDown() = unmockkAll()
+    fun tearDown() {
+        try {
+            cameras.forEach(PoseCamera::stop)
+        } finally {
+            unmockkAll()
+        }
+    }
 
-    private fun camera() = PoseCamera(context, wantsImage = { wantsImage }) { frames.put(it) }
+    private fun camera() = PoseCamera(context, wantsImage = { wantsImage }) { frames.put(it) }.also(cameras::add)
+
+    private fun PoseCamera.stopCamera() {
+        cameras.remove(this)
+        stop()
+    }
 
     private fun landmark(x: Float, y: Float, inFrame: Float) = mockk<PoseLandmark> {
         every { position } returns PointF(x, y)
@@ -70,7 +83,8 @@ class PoseCameraTest {
         val landmarks = mapOf(
             PoseLandmark.NOSE to landmark(10f, 20f, 0.9f),
             PoseLandmark.LEFT_WRIST to landmark(30f, 40f, 0.6f),
-            PoseLandmark.LEFT_SHOULDER to landmark(50f, 60f, 0.2f),
+            PoseLandmark.LEFT_SHOULDER to landmark(50f, 60f, 0.5f),
+            PoseLandmark.LEFT_ANKLE to landmark(70f, 80f, 0.49f),
         )
         return mockk { every { getPoseLandmark(any()) } answers { landmarks[firstArg()] } }
     }
@@ -94,7 +108,10 @@ class PoseCameraTest {
         camera().analyze(proxy)
 
         val frame = nextFrame()
-        assertEquals(mapOf(Joint.NOSE to Point(10f, 20f), Joint.LEFT_WRIST to Point(30f, 40f)), frame.pose!!.joints)
+        assertEquals(
+            mapOf(Joint.NOSE to Point(10f, 20f), Joint.LEFT_WRIST to Point(30f, 40f), Joint.LEFT_SHOULDER to Point(50f, 60f)),
+            frame.pose?.joints,
+        )
         // Rotated upright: the portrait size of a landscape sensor image.
         assertEquals(480, frame.width)
         assertEquals(640, frame.height)
@@ -106,12 +123,13 @@ class PoseCameraTest {
     fun addsAnUprightImageForThePreview() {
         wantsImage = true
         every { detector.process(any<InputImage>()) } returns Tasks.forResult(detected())
-        camera().analyze(frame(rotation = 90))
+        val camera = camera()
+        camera.analyze(frame(rotation = 90))
         val image = nextFrame().image!!
         assertEquals(480, image.width)
         assertEquals(640, image.height)
 
-        camera().analyze(frame(rotation = 0))
+        camera.analyze(frame(rotation = 0))
         val flat = nextFrame()
         assertEquals(640, flat.width)
         assertEquals(640, flat.image!!.width)
@@ -119,13 +137,14 @@ class PoseCameraTest {
 
     @Test
     fun failedOrEmptyDetectionHasNoPose() {
+        val camera = camera()
         every { detector.process(any<InputImage>()) } returns Tasks.forException(IllegalStateException())
-        camera().analyze(frame(rotation = 180))
+        camera.analyze(frame(rotation = 180))
         assertNull(nextFrame().pose)
 
         val nobody = mockk<MlPose> { every { getPoseLandmark(any()) } returns null }
         every { detector.process(any<InputImage>()) } returns Tasks.forResult(nobody)
-        camera().analyze(frame(rotation = 0))
+        camera.analyze(frame(rotation = 0))
         assertNull(nextFrame().pose)
     }
 
@@ -145,7 +164,7 @@ class PoseCameraTest {
         val camera = camera()
         val proxy = frame(rotation = 0)
         camera.analyze(proxy)
-        camera.stop()
+        camera.stopCamera()
         pending.setResult(detected())
         verify(timeout = 5_000) { proxy.close() }
         verify(exactly = 0) { proxy.toBitmap() }
@@ -169,8 +188,24 @@ class PoseCameraTest {
 
         assertNull(error)
         assertNotNull(useCases.captured)
-        camera.stop()
+        camera.stopCamera()
         verify(exactly = 2) { provider.unbindAll() }
+    }
+
+    @Test
+    fun stoppingBeforeTheProviderIsReadyDoesNotBindTheCamera() {
+        val pending = SettableFuture.create<ProcessCameraProvider>()
+        mockkObject(ProcessCameraProvider.Companion)
+        every { ProcessCameraProvider.getInstance(any()) } returns pending
+        val camera = camera()
+        camera.start(mockk()) { throw AssertionError("Stopped camera reported an error", it) }
+        camera.stopCamera()
+        val provider = mockk<ProcessCameraProvider>(relaxed = true)
+        pending.set(provider)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        verify(exactly = 0) { provider.bindToLifecycle(any(), any(), any<UseCase>()) }
+        verify(exactly = 0) { provider.unbindAll() }
     }
 
     @Test

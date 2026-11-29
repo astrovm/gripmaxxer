@@ -56,6 +56,18 @@ class ExerciseTrackerTest {
     }
 
     @Test
+    fun twoSecondHangSavesItsDurationAndCompletionTime() {
+        val tracker = ExerciseTracker(Exercise.DEAD_HANG)
+        assertFalse(tracker.update(Poses.deadHang, 4_000).inSet)
+        assertEquals(300L, tracker.update(Poses.deadHang, 4_300).setDurationMs)
+        assertEquals(2_000L, tracker.update(Poses.deadHang, 6_000).setDurationMs)
+        tracker.update(Poses.standing, 6_100)
+        val set = requireNotNull(tracker.update(Poses.standing, 6_500).finishedSet)
+        assertEquals(2_000L, set.durationMs)
+        assertEquals(6_500L, set.endedAtMs)
+    }
+
+    @Test
     fun pullUpsCountWhileHanging() {
         val tracker = ExerciseTracker(Exercise.PULL_UP)
         tracker.feed(Poses.deadHang, 1000)
@@ -134,6 +146,38 @@ class ExerciseTrackerTest {
         assertTrue(tracker.feed(null, 2900).inSet)
         assertFalse(tracker.feed(null, 200).inSet)
         assertEquals(1, finished.single().reps)
+    }
+
+    @Test
+    fun floorSetEndsAtFiveSecondsOfRest() {
+        val tracker = pushUpAtNonzeroTime()
+        assertTrue(tracker.update(Poses.armsStraight, 7_899).inSet)
+        val set = requireNotNull(tracker.update(Poses.armsStraight, 7_900).finishedSet)
+        assertEquals(800L, set.durationMs)
+        assertEquals(7_900L, set.endedAtMs)
+    }
+
+    @Test
+    fun floorSetEndsAtThreeSecondsWithoutAPose() {
+        val tracker = pushUpAtNonzeroTime()
+        assertTrue(tracker.update(null, 5_899).inSet)
+        val set = requireNotNull(tracker.update(null, 5_900).finishedSet)
+        assertEquals(800L, set.durationMs)
+        assertEquals(5_900L, set.endedAtMs)
+    }
+
+    /** The rep goes from the last straight frame at 2,100 ms to the settled return at 2,900 ms. */
+    private fun pushUpAtNonzeroTime(): ExerciseTracker {
+        val tracker = ExerciseTracker(Exercise.PUSH_UP)
+        tracker.update(Poses.armsStraight, 2_000)
+        tracker.update(Poses.armsStraight, 2_100)
+        for (ms in 2_200L..2_600L step 100) tracker.update(Poses.armsBent, ms)
+        tracker.update(Poses.armsStraight, 2_700)
+        tracker.update(Poses.armsStraight, 2_800)
+        val rep = tracker.update(Poses.armsStraight, 2_900)
+        assertTrue(rep.repCounted)
+        assertEquals(800L, rep.setDurationMs)
+        return tracker
     }
 
     @Test

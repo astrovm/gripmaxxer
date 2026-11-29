@@ -45,6 +45,8 @@ import com.astrovm.gripmaxxer.data.Accent
 import com.astrovm.gripmaxxer.data.ExerciseStats
 import com.astrovm.gripmaxxer.data.Settings
 import com.astrovm.gripmaxxer.ui.theme.accentColor
+import com.astrovm.gripmaxxer.ui.theme.PresentationOnly
+import com.astrovm.gripmaxxer.ui.theme.stateColor
 
 private const val SOURCE_URL = "https://github.com/astrovm/gripmaxxer"
 
@@ -176,21 +178,27 @@ private fun AccentPicker(selected: Accent, onSelect: (Accent) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 4.dp)) {
         for (accent in Accent.entries) {
             val color = accentColor(accent)
-            val name = accent.name.lowercase().replaceFirstChar(Char::uppercase)
+            val name = accent.name.lowercase()
+            val label = name[0].uppercase() + name.substring(1)
+            val isSelected = accent == selected
             Box(
                 Modifier
                     .size(36.dp)
                     .clip(CircleShape)
                     .background(color)
-                    .border(2.dp, if (accent == selected) Color.White else Color.Transparent, CircleShape)
-                    .selectable(selected = accent == selected) { onSelect(accent) }
-                    .semantics { contentDescription = name },
+                    .border(2.dp, stateColor(isSelected, Color.White, Color.Transparent), CircleShape)
+                    .selectable(selected = isSelected) { onSelect(accent) }
+                    .semantics { contentDescription = label },
                 contentAlignment = Alignment.Center,
             ) {
-                if (accent == selected) {
-                    Icon(Icons.Outlined.Check, contentDescription = null, tint = Color.Black)
-                }
+                SelectedAccentMark(isSelected)
             }
         }
     }
+}
+
+@PresentationOnly
+@Composable
+private fun SelectedAccentMark(selected: Boolean) {
+    if (selected) Icon(Icons.Outlined.Check, contentDescription = null, tint = Color.Black)
 }

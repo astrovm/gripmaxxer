@@ -7,6 +7,7 @@ import com.astrovm.gripmaxxer.tracking.Exercise
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -62,6 +63,10 @@ class MigrationTest {
         // New sets get fresh ids after the copied ones.
         repo.addSet(open.id, Exercise.DEAD_HANG, 0, 10_000)
         assertEquals(4L, repo.active.first()!!.sets.last().id)
+        // The old tables contain a second copy of the workout history and must not stay on disk.
+        db.openHelper.readableDatabase.query("SELECT name FROM sqlite_master WHERE name IN ('old_sets', 'old_workouts')").use {
+            assertFalse(it.moveToFirst())
+        }
         db.close()
     }
 }

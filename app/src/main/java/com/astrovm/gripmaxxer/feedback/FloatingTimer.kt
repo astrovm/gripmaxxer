@@ -56,7 +56,6 @@ class FloatingTimer(
         setStroke(dp(2), IDLE_STROKE)
     }
     private val actions: LinearLayout = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
         visibility = View.GONE
         setPadding(0, dp(6), 0, 0)
@@ -69,8 +68,8 @@ class FloatingTimer(
     }
     private val face: LinearLayout = createFace()
     private val view: LinearLayout = LinearLayout(context).apply {
+        // The rows fill the available width. Their contents handle their own centering.
         orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
         minimumWidth = dp(88)
         setPadding(dp(16), dp(6), dp(16), dp(8))
         background = border
@@ -126,8 +125,8 @@ class FloatingTimer(
 
     @SuppressLint("ClickableViewAccessibility")
     private fun createFace(): LinearLayout = LinearLayout(context).apply {
+        // Both text views fill the row and center their own text.
         orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER
         addView(label)
         addView(value)
         val slop = ViewConfiguration.get(context).scaledTouchSlop

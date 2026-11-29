@@ -29,6 +29,89 @@ public class GeneratedCodeTest {
     }
 
     @Test
+    public void aDefaultMaskCanSelectAnApplicationValue() {
+        MethodNode method = checking(m -> {
+            m.visitVarInsn(Opcodes.ILOAD, 2);
+            m.visitInsn(Opcodes.ICONST_2);
+            m.visitInsn(Opcodes.IAND);
+        });
+        method.localVariables.stream().filter(local -> local.index == 2).findFirst().orElseThrow().name = "$$default";
+        assertFalse(generated(method, Opcodes.IAND));
+        assertFalse(generated(method, Opcodes.IFEQ));
+    }
+
+    @Test
+    public void anUnnamedArgumentAfterTheComposerIsNotNecessarilyASkipMask() {
+        MethodNode method = checking(m -> {
+            m.visitVarInsn(Opcodes.ILOAD, 2);
+            m.visitInsn(Opcodes.ICONST_2);
+            m.visitInsn(Opcodes.IAND);
+        });
+        method.localVariables.removeIf(local -> local.index == 2);
+        assertFalse(generated(method, Opcodes.IAND));
+        assertFalse(generated(method, Opcodes.IFEQ));
+    }
+
+    @Test
+    public void anInlinedComposeMaskCanHaveAScopeNumber() {
+        MethodNode method = checking(m -> {
+            m.visitInsn(Opcodes.ICONST_1);
+            m.visitVarInsn(Opcodes.ISTORE, 3);
+            m.visitVarInsn(Opcodes.ILOAD, 3);
+            m.visitInsn(Opcodes.ICONST_2);
+            m.visitInsn(Opcodes.IAND);
+        });
+        method.localVariables.stream().filter(local -> local.index == 3).findFirst().orElseThrow().name = "$changed\\14";
+        assertTrue(generated(method, Opcodes.IAND));
+    }
+
+    @Test
+    public void theComposeRememberInvalidationFlagIsNotAnApplicationBoolean() {
+        assertTrue(generated(rememberInvalidation("invalid\\13", "rememberedValue"), Opcodes.IOR));
+        assertFalse(generated(rememberInvalidation("userChoice", "rememberedValue"), Opcodes.IOR));
+        assertFalse(generated(rememberInvalidation("invalid\\13", "unrelated"), Opcodes.IOR));
+    }
+
+    @Test
+    public void composeReadsAnEnumOrdinalOnlyToCheckIfItChanged() {
+        assertTrue(generated(enumNullCheck("androidx/compose/runtime/Composer"), Opcodes.IFNONNULL));
+        assertFalse(generated(enumNullCheck("com/astrovm/gripmaxxer/TabState"), Opcodes.IFNONNULL));
+    }
+
+    private static MethodNode enumNullCheck(String consumer) {
+        return checking(m -> {
+            m.visitVarInsn(Opcodes.ALOAD, 1);
+            m.visitInsn(Opcodes.ACONST_NULL);
+            m.visitInsn(Opcodes.DUP);
+            Label present = new Label();
+            Label changed = new Label();
+            m.visitJumpInsn(Opcodes.IFNONNULL, present);
+            m.visitInsn(Opcodes.POP);
+            m.visitInsn(Opcodes.ICONST_M1);
+            m.visitJumpInsn(Opcodes.GOTO, changed);
+            m.visitLabel(present);
+            m.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Enum", "ordinal", "()I", false);
+            m.visitLabel(changed);
+            m.visitMethodInsn(Opcodes.INVOKEINTERFACE, consumer, "changed", "(I)Z", true);
+        });
+    }
+
+    private static MethodNode rememberInvalidation(String flag, String method) {
+        MethodNode node = checking(m -> {
+            m.visitInsn(Opcodes.ICONST_1);
+            m.visitInsn(Opcodes.ICONST_0);
+            m.visitInsn(Opcodes.IOR);
+            m.visitVarInsn(Opcodes.ISTORE, 3);
+            m.visitVarInsn(Opcodes.ALOAD, 1);
+            m.visitMethodInsn(Opcodes.INVOKEINTERFACE, "androidx/compose/runtime/Composer", method, "()Ljava/lang/Object;", true);
+            m.visitInsn(Opcodes.POP);
+            m.visitVarInsn(Opcodes.ILOAD, 3);
+        });
+        node.localVariables.stream().filter(local -> local.index == 3).findFirst().orElseThrow().name = flag;
+        return node;
+    }
+
+    @Test
     public void theAppsOwnNumberIsntCompose() {
         MethodNode method = checking(m -> {
             m.visitVarInsn(Opcodes.ILOAD, 0);
@@ -134,6 +217,53 @@ public class GeneratedCodeTest {
             m.visitVarInsn(Opcodes.ALOAD, 1);
         }, "remembered");
         assertFalse(generated(method, OBJECT, Opcodes.ARETURN, false));
+    }
+
+    @Test
+    public void composerRestartScopeCheckIsNotAnApplicationNullCheck() {
+        MethodNode scope = nullCheck("androidx/compose/runtime/Composer", "endRestartGroup");
+        MethodNode frame = nullCheck("com/astrovm/gripmaxxer/camera/CameraFrame", "getImage");
+        assertTrue(generated(scope, Opcodes.IFNULL));
+        assertFalse(generated(frame, Opcodes.IFNULL));
+    }
+
+    @Test
+    public void aTailSuspendReturnMustNotReportCompletionBeforeTheCallResumes() {
+        MethodNode method = tailReturn("kotlin/coroutines/intrinsics/IntrinsicsKt", "getCOROUTINE_SUSPENDED");
+        assertFalse(generated(method, OBJECT, Opcodes.ARETURN, false));
+        assertFalse(generated(method, OBJECT, Opcodes.ARETURN, true));
+        MethodNode regular = tailReturn("com/astrovm/gripmaxxer/ScreenKt", "getDefault");
+        assertFalse(generated(regular, OBJECT, Opcodes.ARETURN, false));
+    }
+
+    private static MethodNode nullCheck(String owner, String name) {
+        MethodNode method = new MethodNode(Opcodes.ACC_STATIC, "check", "(L" + owner + ";)V", null, null);
+        Label done = new Label();
+        method.visitVarInsn(Opcodes.ALOAD, 0);
+        boolean composer = owner.endsWith("/Composer");
+        method.visitMethodInsn(composer ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL, owner, name, "()Ljava/lang/Object;", composer);
+        method.visitInsn(Opcodes.DUP);
+        method.visitJumpInsn(Opcodes.IFNULL, done);
+        method.visitInsn(Opcodes.NOP);
+        method.visitLabel(done);
+        method.visitInsn(Opcodes.POP);
+        method.visitInsn(Opcodes.RETURN);
+        method.visitMaxs(2, 1);
+        return method;
+    }
+
+    private static MethodNode tailReturn(String owner, String marker) {
+        return returning(method -> {
+            Label complete = new Label();
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, SCREEN, "save", "()Ljava/lang/Object;", false);
+            method.visitInsn(Opcodes.DUP);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, owner, marker, "()Ljava/lang/Object;", false);
+            method.visitJumpInsn(Opcodes.IF_ACMPNE, complete);
+            method.visitInsn(Opcodes.ARETURN);
+            method.visitLabel(complete);
+            method.visitInsn(Opcodes.POP);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, SCREEN, "result", "()Ljava/lang/Object;", false);
+        }, "save");
     }
 
     private static boolean generated(MethodNode method, int opcode) {

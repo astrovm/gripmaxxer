@@ -33,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.astrovm.gripmaxxer.data.Workout
 import com.astrovm.gripmaxxer.tracking.Exercise
+import java.util.UUID
 
 /** "3 sets, 24 reps" or "2 sets, 1:40". */
 fun summary(exercise: Exercise, workout: Workout): String {
@@ -58,7 +58,8 @@ fun summary(exercise: Exercise, workout: Workout): String {
 @Composable
 fun HistoryScreen(viewModel: MainViewModel) {
     val history by viewModel.history.collectAsStateWithLifecycle()
-    val workouts = (history as? Loadable.Ready)?.value ?: return
+    if (history == Loadable.Loading) return
+    val workouts = history.value.orEmpty()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -133,8 +134,8 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     // Adding a set: first pick the exercise, then fill in the editor.
     var picking by rememberSaveable { mutableStateOf(false) }
-    var adding by rememberSaveable { mutableStateOf<Exercise?>(null) }
-    var addCount by rememberSaveable { mutableIntStateOf(0) }
+    // Keep the editor's identity and exercise together across recreation.
+    var adding by rememberSaveable { mutableStateOf<Pair<String, Exercise>?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val deleteSet = rememberDeleteWithUndo(viewModel, snackbar)
     val current = workout ?: return
@@ -147,8 +148,7 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
 
     fun startAdding(exercise: Exercise) {
         picking = false
-        addCount++
-        adding = exercise
+        adding = UUID.randomUUID().toString() to exercise
     }
 
     Box(
@@ -204,9 +204,10 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
                     )
                 }
             }
-            val newExercise = adding
+            val draft = adding
             when {
-                newExercise != null -> item(key = "new-$addCount") {
+                draft != null -> item(key = draft.first) {
+                    val newExercise = draft.second
                     SetEditor(
                         exercise = newExercise,
                         existing = null,

@@ -43,6 +43,7 @@ import com.astrovm.gripmaxxer.ui.formatDuration
 import com.astrovm.gripmaxxer.ui.formatResult
 import com.astrovm.gripmaxxer.ui.theme.accentColor
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -60,7 +61,8 @@ import kotlinx.coroutines.launch
  * and the motion sensors count instead. Turning the screen on outside a pocket restores
  * the camera.
  */
-class TrackingService : LifecycleService() {
+class TrackingService internal constructor(private val wallClockMs: () -> Long) : LifecycleService() {
+    constructor() : this(System::currentTimeMillis)
 
     private var camera: PoseCamera? = null
     private lateinit var sensors: SensorManager
@@ -135,7 +137,7 @@ class TrackingService : LifecycleService() {
         // Ticks so the rest time on the floating timer keeps counting between frames.
         val clock = flow {
             while (true) {
-                emit(System.currentTimeMillis())
+                emit(wallClockMs())
                 delay(1_000)
             }
         }
@@ -163,6 +165,8 @@ class TrackingService : LifecycleService() {
 
     override fun onDestroy() {
         val app = container
+        // Stop mode switches and timer updates before closing the resources they use.
+        lifecycleScope.cancel()
         camera?.stop()
         if (screenReceiverRegistered) unregisterReceiver(screenReceiver)
         if (::sensors.isInitialized) {
@@ -267,7 +271,7 @@ class TrackingService : LifecycleService() {
             // Sensor time runs on the boot clock. Line it up with the wall clock sets are saved in.
             val ageMs = (SystemClock.elapsedRealtimeNanos() - event.timestamp) / 1_000_000
             val (x, y, z) = event.values
-            onMotion(Motion(x, y, z), System.currentTimeMillis() - ageMs)
+            onMotion(Motion(x, y, z), wallClockMs() - ageMs)
         }
 
         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
@@ -342,7 +346,8 @@ class TrackingService : LifecycleService() {
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java)
-        // Default importance keeps it out of the collapsed "Silent" section. It still makes no sound.
+        // Default importance keeps it out of the collapsed "Silent" section.
+        // A new channel already has vibration off. Clear its default sound and badge.
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.notification_channel),
@@ -350,7 +355,6 @@ class TrackingService : LifecycleService() {
         ).apply {
             setShowBadge(false)
             setSound(null, null)
-            enableVibration(false)
         }
         manager.createNotificationChannel(channel)
         manager.deleteNotificationChannel(OLD_CHANNEL_ID)

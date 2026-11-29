@@ -103,7 +103,10 @@ public final class ChangedLinesFactory implements MutationInterceptorFactory {
             return description.contains("kotlin/jvm/internal/Intrinsics")
                 || description.contains("kotlin/ResultKt")
                 || description.contains("androidx/compose/runtime/Composer")
-                || description.contains("androidx/compose/runtime/ComposerKt")
+                || description.contains("androidx/compose/runtime/ScopeUpdateScope::updateScope")
+                || clazz.method(mutation.getId().getLocation())
+                    .map(method -> PresentationOnly.at(clazz.name().asInternalName(), method.rawNode(), mutation))
+                    .orElse(false)
                 || isGenerated(mutation);
         }
 

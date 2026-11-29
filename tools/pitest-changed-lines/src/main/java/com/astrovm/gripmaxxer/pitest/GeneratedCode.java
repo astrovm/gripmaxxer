@@ -6,6 +6,7 @@ import java.util.regex.Pattern;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LocalVariableNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -19,7 +20,7 @@ import org.objectweb.asm.tree.analysis.SourceValue;
 /**
  * What Kotlin and Compose add to the app's code rather than what it says, which no test of the app
  * can tell is changed:
- * - Compose's bit masks of which arguments changed ($changed, $dirty, $default) and of which classes
+ * - Compose's bit masks of which arguments changed ($changed, $dirty) and of which classes
  *   are stable ($stable), and its checks on the Composer, like whether to skip. They only change how
  *   much gets drawn again.
  * - A coroutine's state machine: whether a call suspended, and the Unit it returns, which nothing reads.
@@ -28,7 +29,8 @@ import org.objectweb.asm.tree.analysis.SourceValue;
  */
 final class GeneratedCode {
 
-    private static final Pattern MASK = Pattern.compile("\\$(changed|dirty|default)\\d*");
+    private static final Pattern MASK = Pattern.compile("\\$+(changed|dirty)\\d*(?:\\\\\\d+)?");
+    private static final Pattern CACHE_INVALID = Pattern.compile("invalid\\\\\\d+");
     private static final Set<String> COMPOSER = Set.of(
         "androidx/compose/runtime/Composer",
         "androidx/compose/runtime/Composer$Companion",
@@ -57,7 +59,49 @@ final class GeneratedCode {
 
     /** Whether the instruction at [index] works on what Kotlin or Compose keep rather than on the app's own values. */
     boolean at(int index) {
-        return takesGenerated(method.instructions.get(index), new HashSet<>());
+        AbstractInsnNode insn = method.instructions.get(index);
+        return cacheInvalidation(insn) || composerEnumNullCheck(insn) || takesGenerated(insn, new HashSet<>());
+    }
+
+    // The OR of two compiler comparisons can have only ICONST producers in the analysis frame.
+    // Compose stores that OR in its numbered 'invalid' local of an inlined remember cache.
+    private boolean cacheInvalidation(AbstractInsnNode insn) {
+        if (insn.getOpcode() != Opcodes.IOR || !(insn.getNext() instanceof VarInsnNode store)
+            || store.getOpcode() != Opcodes.ISTORE) return false;
+        boolean remembered = false;
+        for (AbstractInsnNode next = store.getNext(); next != null; next = next.getNext()) {
+            if (next instanceof VarInsnNode var && var.var == store.var) {
+                return remembered && var.getOpcode() == Opcodes.ILOAD && CACHE_INVALID.matcher(nameOf(var)).matches();
+            }
+            if (next instanceof MethodInsnNode call && COMPOSER.contains(call.owner)) {
+                if (!call.name.equals("rememberedValue")) return false;
+                remembered = true;
+            }
+        }
+        return false;
+    }
+
+    // Compose passes enum ordinals to changed(int), using -1 for null. The app never reads that int.
+    private static boolean composerEnumNullCheck(AbstractInsnNode insn) {
+        if (!(insn instanceof JumpInsnNode branch) || branch.getOpcode() != Opcodes.IFNONNULL) return false;
+        AbstractInsnNode drop = nextInstruction(branch);
+        if (drop == null || drop.getOpcode() != Opcodes.POP) return false;
+        AbstractInsnNode sentinel = nextInstruction(drop);
+        if (sentinel == null || sentinel.getOpcode() != Opcodes.ICONST_M1) return false;
+        if (!(nextInstruction(sentinel) instanceof JumpInsnNode join) || join.getOpcode() != Opcodes.GOTO) return false;
+        AbstractInsnNode ordinal = nextInstruction(branch.label);
+        if (ordinal != null && ordinal.getOpcode() == Opcodes.CHECKCAST) ordinal = nextInstruction(ordinal);
+        if (!(ordinal instanceof MethodInsnNode enumCall) || !enumCall.owner.equals("java/lang/Enum")
+            || !enumCall.name.equals("ordinal") || !enumCall.desc.equals("()I")) return false;
+        return nextInstruction(ordinal) instanceof MethodInsnNode changed
+            && nextInstruction(join.label) == changed && changed.owner.equals("androidx/compose/runtime/Composer")
+            && changed.name.equals("changed") && changed.desc.equals("(I)Z");
+    }
+
+    private static AbstractInsnNode nextInstruction(AbstractInsnNode insn) {
+        AbstractInsnNode next = insn.getNext();
+        while (next != null && next.getOpcode() < 0) next = next.getNext();
+        return next;
     }
 
     private boolean takesGenerated(AbstractInsnNode insn, Set<AbstractInsnNode> seen) {
@@ -76,7 +120,7 @@ final class GeneratedCode {
             if (kotlinsOwn(source) || composersOwn(source)) return true;
             if (source.getOpcode() == Opcodes.ILOAD && generated((VarInsnNode) source, seen)) return true;
             if (source.getOpcode() == Opcodes.ALOAD && heldKotlinsOwn((VarInsnNode) source)) return true;
-            if (arithmetic(source.getOpcode()) && takesGenerated(source, seen)) return true;
+            if ((arithmetic(source.getOpcode()) || source.getOpcode() == Opcodes.DUP) && takesGenerated(source, seen)) return true;
         }
         return false;
     }
@@ -104,8 +148,11 @@ final class GeneratedCode {
 
     /** A mask by its name, or an int kept in a local of its own, by what was stored there. */
     private boolean generated(VarInsnNode load, Set<AbstractInsnNode> seen) {
+        Set<AbstractInsnNode> stores = storesTo(load);
+        // A default-argument mask (which may be unnamed) can choose an app-supplied value.
+        // Do not infer a skip mask from an argument's position or treat a default mask as one.
         if (MASK.matcher(nameOf(load)).matches()) return true;
-        for (AbstractInsnNode store : storesTo(load)) {
+        for (AbstractInsnNode store : stores) {
             if (!seen.add(store)) continue;
             if (store.getOpcode() == Opcodes.ISTORE && takesGenerated(store, seen)) return true;
         }
@@ -146,7 +193,7 @@ final class GeneratedCode {
         if (opcode >= Opcodes.IFEQ && opcode <= Opcodes.IFLE) return 1;
         if (opcode == Opcodes.IFNULL || opcode == Opcodes.IFNONNULL) return 1;
         if (opcode >= Opcodes.IF_ICMPEQ && opcode <= Opcodes.IF_ACMPNE) return 2;
-        if (opcode == Opcodes.ISTORE || opcode == Opcodes.ARETURN) return 1;
+        if (opcode == Opcodes.ISTORE || opcode == Opcodes.ARETURN || opcode == Opcodes.DUP) return 1;
         return arithmetic(opcode) ? 2 : 0;
     }
 

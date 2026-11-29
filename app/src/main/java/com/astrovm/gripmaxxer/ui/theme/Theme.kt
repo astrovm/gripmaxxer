@@ -6,6 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import com.astrovm.gripmaxxer.data.Accent
 
+/** A function that only chooses how an existing UI state is drawn. */
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER)
+@Retention(AnnotationRetention.BINARY)
+internal annotation class PresentationOnly
+
+@PresentationOnly
 fun accentColor(accent: Accent): Color = when (accent) {
     Accent.WHITE -> Color(0xFFF5F5F5)
     Accent.PINK -> Color(0xFFFF6FAE)
@@ -17,7 +23,12 @@ fun accentColor(accent: Accent): Color = when (accent) {
 }
 
 /** Shown when something goes wrong, whatever the accent. */
+@get:PresentationOnly
 val ErrorRed = Color(0xFFFF6B6B)
+
+@PresentationOnly
+internal fun stateColor(active: Boolean, activeColor: Color, idleColor: Color): Color =
+    if (active) activeColor else idleColor
 
 /** True black for OLED screens, with one accent color. */
 @Composable

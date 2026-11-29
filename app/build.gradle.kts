@@ -1,4 +1,5 @@
 import org.gradle.api.Project
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -10,12 +11,12 @@ plugins {
 
 fun Project.gitOutput(vararg args: String): String? {
     return try {
-        val process = ProcessBuilder(listOf("git", *args))
-            .directory(rootDir)
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-        if (process.waitFor() == 0) output.ifEmpty { null } else null
+        val process = providers.exec {
+            commandLine("git", *args)
+            workingDir(rootDir)
+            isIgnoreExitValue = true
+        }
+        if (process.result.get().exitValue == 0) process.standardOutput.asText.get().trim().ifEmpty { null } else null
     } catch (_: Exception) {
         null
     }
@@ -142,6 +143,7 @@ dependencies {
     implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
 
     testImplementation("junit:junit:4.13.2")
+    // Its Android runtimes are listed in robolectricRuntimes below; update them together.
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core:1.7.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
@@ -161,13 +163,66 @@ configurations.matching { it.isCanBeResolved }.configureEach {
     )
 }
 
-// Robolectric's Android 16 runtime reaches into JDK internals.
+// Robolectric's Android 16 runtime reaches into JDK internals and loads native code.
+// MockK attaches a Java agent to the test process.
 val robolectricJvmArgs = listOf(
     "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
     "--add-opens=java.base/java.io=ALL-UNNAMED",
+    "--enable-native-access=ALL-UNNAMED",
+    "-XX:+EnableDynamicAgentLoading",
 )
 
+// The Android runtime the tests run on, fetched by Gradle with its caches rather than by Robolectric
+// as the tests run: the weekly mutation run starts 16 jobs at once, and Maven Central refused their
+// downloads with HTTP 429. Add a level here when a test needs another SDK.
+// Each Robolectric release pins its own runtimes, and Renovate cannot tell which. When an update of
+// org.robolectric:robolectric changes one, every test fails with "no artifacts found for
+// DependencyJar{org.robolectric:android-all-instrumented:<version>}": put that version here.
+val robolectricRuntimes = files(
+    listOf("16-robolectric-13921718-2-i7").map {
+        configurations.detachedConfiguration(dependencies.create("org.robolectric:android-all-instrumented:$it")).apply { isTransitive = false }
+    }
+)
+val robolectricDepsFile = layout.buildDirectory.file("robolectric-deps.properties")
+
+fun writeRobolectricDependencies(file: File, paths: Map<String, String>) {
+    val properties = Properties()
+    paths.forEach { (coordinate, path) -> properties.setProperty(coordinate, path) }
+    // Robolectric uses Properties.load(InputStream), which expects escaped ISO-8859-1.
+    file.outputStream().use { properties.store(it, null) }
+}
+
+// Where each runtime is, for Robolectric to read; one it isn't told of fails the tests, not fetched.
+val robolectricDeps = tasks.register("robolectricDeps") {
+    val runtimes = robolectricRuntimes
+    val out = robolectricDepsFile
+    inputs.files(runtimes)
+    outputs.file(out)
+    doLast {
+        writeRobolectricDependencies(out.get().asFile, runtimes.files.associate {
+            "org.robolectric:android-all-instrumented:${it.name.removePrefix("android-all-instrumented-").removeSuffix(".jar")}" to it.absolutePath
+        })
+    }
+}
+
+val checkRobolectricDeps = tasks.register("checkRobolectricDeps") {
+    group = "verification"
+    description = "Check that Robolectric can read runtime paths with backslashes and non-ASCII letters."
+    doLast {
+        val expected = mapOf(
+            "org.robolectric:android-all-instrumented:windows" to """C:\Users\José\.gradle\runtime.jar""",
+            "org.robolectric:android-all-instrumented:unix" to "/home/José/.gradle/runtime.jar",
+        )
+        val file = temporaryDir.resolve("robolectric-deps.properties")
+        writeRobolectricDependencies(file, expected)
+        val actual = Properties().apply { file.inputStream().use { load(it) } }
+        check(actual == expected) { "Robolectric runtime paths did not round-trip: $actual" }
+    }
+}
+
 tasks.withType<Test>().configureEach {
+    dependsOn(robolectricDeps, checkRobolectricDeps)
+    systemProperty("robolectric-deps.properties", robolectricDepsFile.get().asFile.path)
     jvmArgs(robolectricJvmArgs)
     testLogging {
         events("failed")
@@ -213,7 +268,7 @@ pitest {
     // Each mutant's classes are loaded again, and their adapters and stubs fill the JIT's small code
     // heap for them long before the Java heap fills, which PIT reports as a MEMORY_ERROR. One code
     // cache, unsplit, gives them the room.
-    jvmArgs.set(robolectricJvmArgs + listOf("-Xmx3g", "-XX:-SegmentedCodeCache", "-XX:ReservedCodeCacheSize=512m"))
+    jvmArgs.set(robolectricJvmArgs + listOf("-Xmx3g", "-XX:-SegmentedCodeCache", "-XX:ReservedCodeCacheSize=512m", "-Drobolectric-deps.properties=" + robolectricDepsFile.get().asFile.path))
 }
 
 // After the plugin's own setup, which gives the tests only what they compile against.
@@ -222,6 +277,7 @@ afterEvaluate {
         providers.gradleProperty("mutateLines").orNull?.let {
             inputs.file(it).withPathSensitivity(PathSensitivity.NONE)
         }
+        dependsOn(robolectricDeps)
         // What the unit tests run with, like the app's resources, which Robolectric reads. The app's own
         // classes come from the folders PIT mutates, not the jar the tests get, or PIT finds nothing to mutate.
         additionalClasspath.setFrom(

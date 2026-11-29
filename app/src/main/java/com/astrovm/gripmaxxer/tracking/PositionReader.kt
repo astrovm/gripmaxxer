@@ -107,8 +107,13 @@ class LegRaiseReader : PositionReader {
     private val ankle = Smoother()
 
     override fun read(pose: Pose): Position? {
-        val hip = pose.hip ?: return reset()
-        val scale = pose.bodyScale ?: return reset()
+        val hip = pose.hip
+        val scale = if (hip != null) pose.bodyScale else null
+        if (hip == null || scale == null) {
+            knee.update(null)
+            ankle.update(null)
+            return null
+        }
         val kneeDrop = knee.update(pose.knee?.let { (it.y - hip.y) / scale })
         if (kneeDrop != null) {
             ankle.update(null)
@@ -124,12 +129,6 @@ class LegRaiseReader : PositionReader {
             ankleDrop > 1.0f -> Position.REST
             else -> null
         }
-    }
-
-    private fun reset(): Position? {
-        knee.update(null)
-        ankle.update(null)
-        return null
     }
 }
 

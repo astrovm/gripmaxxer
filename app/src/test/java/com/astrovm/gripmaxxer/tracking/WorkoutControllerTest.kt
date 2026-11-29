@@ -6,14 +6,19 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.astrovm.gripmaxxer.data.GripDatabase
 import com.astrovm.gripmaxxer.data.SettingsRepository
+import com.astrovm.gripmaxxer.data.WorkoutDao
 import com.astrovm.gripmaxxer.data.WorkoutRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -152,6 +157,29 @@ class WorkoutControllerTest {
     }
 
     @Test
+    fun aMissingPoseIsStillVisibleForLessThanOneSecond() = runBlocking {
+        controller.start(Exercise.PUSH_UP)
+        controller.onFrame(Poses.armsStraight, 100)
+        controller.onFrame(null, 1099)
+        assertTrue(controller.live.value.personVisible)
+        controller.onFrame(null, 1100)
+        assertFalse(controller.live.value.personVisible)
+    }
+
+    @Test
+    fun stoppingTheCameraSavesTheSetWithoutFinishingTheWorkout() = runBlocking {
+        controller.start(Exercise.DEAD_HANG)
+        feed(Poses.deadHang, 10_000)
+        controller.stopTracking()
+        val open = withTimeout(5_000) { requireNotNull(workouts.active.first { it?.sets?.isNotEmpty() == true }) }
+        assertEquals(Exercise.DEAD_HANG, open.sets.single().exercise)
+        assertTrue(open.sets.single().durationMs > 0)
+        assertEquals(1, cameraStops)
+        assertFalse(controller.live.value.tracking)
+        assertTrue(workouts.history.first().isEmpty())
+    }
+
+    @Test
     fun silentWhenSoundsAreOff() = runBlocking {
         settings.setRepSound(false)
         settings.setVoiceCues(false)
@@ -180,6 +208,54 @@ class WorkoutControllerTest {
         assertEquals(Exercise.PULL_UP, workout.exercise)
         assertEquals(Exercise.ACTIVE_HANG, workout.sets.single().exercise)
         assertEquals(Exercise.PULL_UP, settings.settings.first().lastExercise)
+    }
+
+    @Test
+    fun finishingWaitsForASuspendedExerciseUpdate() = runBlocking {
+        val enteredUpdate = CompletableDeferred<Unit>()
+        val releaseUpdate = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val room = db.workoutDao()
+        val dao = object : WorkoutDao by room {
+            override suspend fun setExercise(id: Long, exercise: String) {
+                writes += "update started"
+                enteredUpdate.complete(Unit)
+                releaseUpdate.await()
+                room.setExercise(id, exercise)
+                writes += "update saved"
+            }
+
+            override suspend fun setCount(workoutId: Long): Int {
+                writes += "finish started"
+                return room.setCount(workoutId)
+            }
+        }
+        // Share the test event loop so a yield lets all runnable writes advance without sleeping.
+        val queue = CoroutineScope(coroutineContext + SupervisorJob())
+        val repo = WorkoutRepository(dao)
+        val tracking = WorkoutController(repo, settings, queue, {}, {})
+        try {
+            withTimeout(5_000) {
+                tracking.start(Exercise.PULL_UP)
+                val id = requireNotNull(repo.active.first()).id
+                repo.addSet(id, Exercise.PULL_UP, 8, 0)
+                val change = async(start = CoroutineStart.UNDISPATCHED) { tracking.switchExercise(Exercise.SQUAT) }
+                enteredUpdate.await()
+                val finish = async(start = CoroutineStart.UNDISPATCHED) { tracking.finish() }
+                yield()
+                assertFalse(change.isCompleted)
+                assertFalse(finish.isCompleted)
+                assertEquals(listOf("update started"), writes)
+
+                releaseUpdate.complete(Unit)
+                change.await()
+                assertTrue(finish.await())
+                assertEquals(listOf("update started", "update saved", "finish started"), writes)
+                assertEquals(Exercise.SQUAT, repo.history.first().single().exercise)
+            }
+        } finally {
+            queue.cancel()
+        }
     }
 
     @Test

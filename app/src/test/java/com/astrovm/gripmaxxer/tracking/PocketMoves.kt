@@ -49,7 +49,7 @@ class PocketMoves(var now: Long = 0L, private val feed: (Motion, Long) -> Unit) 
     fun impact() = emit(25f)
 
     /** Pushing up with [accel] m/s² on top of gravity. */
-    private fun push(accel: Float, ms: Long) = repeat((ms / STEP_MS).toInt()) { emit(GRAVITY + accel) }
+    fun push(accel: Float, ms: Long) = repeat((ms / STEP_MS).toInt()) { emit(GRAVITY + accel) }
 
     /** Jumps and catches the bar at the top. */
     fun jumpToBar() {
