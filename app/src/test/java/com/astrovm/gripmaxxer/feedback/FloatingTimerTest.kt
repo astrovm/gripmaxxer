@@ -470,10 +470,13 @@ class FloatingTimerTest {
         rendered.offset(first.paddingLeft.toFloat(), first.paddingTop.toFloat())
         assertEquals(RectF(dp(8).toFloat(), dp(8).toFloat(), dp(32).toFloat(), dp(32).toFloat()), rendered)
 
-        // Give the measured row extra space, as when it is placed in a larger layout.
-        buttons.layout(0, 0, buttons.measuredWidth + dp(18), buttons.measuredHeight + dp(12))
-        assertEquals(dp(2) + dp(9), first.left)
-        assertEquals(dp(6) + dp(6), first.top)
+        // A narrow window clips the action row equally on both sides.
+        measureAndLayOut(dp(100))
+        val visibleWidth = dp(100) - 2 * dp(16)
+        val fullWidth = 3 * (dp(40) + 2 * dp(2))
+        assertEquals(visibleWidth, buttons.width)
+        assertEquals((visibleWidth - fullWidth) / 2 + dp(2), first.left)
+        assertEquals(dp(6), first.top)
     }
 
     @Test
