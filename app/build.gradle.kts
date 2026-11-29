@@ -142,6 +142,7 @@ dependencies {
     implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
 
     testImplementation("junit:junit:4.13.2")
+    // Its Android runtimes are listed in robolectricRuntimes below; update them together.
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core:1.7.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
@@ -170,6 +171,9 @@ val robolectricJvmArgs = listOf(
 // The Android runtime the tests run on, fetched by Gradle with its caches rather than by Robolectric
 // as the tests run: the weekly mutation run starts 16 jobs at once, and Maven Central refused their
 // downloads with HTTP 429. Add a level here when a test needs another SDK.
+// Each Robolectric release pins its own runtimes, and Renovate cannot tell which. When an update of
+// org.robolectric:robolectric changes one, every test fails with "no artifacts found for
+// DependencyJar{org.robolectric:android-all-instrumented:<version>}": put that version here.
 val robolectricRuntimes = files(
     listOf("16-robolectric-13921718-2-i7").map {
         configurations.detachedConfiguration(dependencies.create("org.robolectric:android-all-instrumented:$it")).apply { isTransitive = false }
