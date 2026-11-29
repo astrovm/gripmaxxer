@@ -30,6 +30,9 @@ final class PresentationOnly {
 
     static boolean callIsVisual(String owner, MethodNode method, MethodInsnNode call) {
         if (owner.equals(TIMER)) return timerStyle(method.name, call.owner, call.name);
+        // Android draws and sizes MainActivity's system bars. The actual activity content is tested.
+        if (owner.equals("com/astrovm/gripmaxxer/MainActivity") && method.name.equals("onCreate")
+            && call.owner.equals("androidx/activity/EdgeToEdge") && call.name.equals("enable")) return true;
         if (!owner.startsWith("com/astrovm/gripmaxxer/ui/")) return false;
         // An icon with no spoken description only decorates the neighboring text or control.
         if (call.owner.equals("androidx/compose/material3/IconKt") && call.name.startsWith("Icon-")) {

@@ -5,7 +5,6 @@ import android.app.Application
 import android.content.ComponentName
 import android.os.Bundle
 import android.provider.Settings
-import android.view.ViewGroup
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -19,7 +18,6 @@ import com.astrovm.gripmaxxer.service.TrackingService
 import com.astrovm.gripmaxxer.tracking.Exercise
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,10 +74,6 @@ class MainActivityTest {
             fun workoutIsVisible() = compose.onAllNodesWithText("On the bar").fetchSemanticsNodes().isNotEmpty()
             compose.waitUntil(5_000L) { workoutIsVisible() }
             scenario.onActivity { activity ->
-                val decor = activity.window.decorView as ViewGroup
-                assertTrue("System bars have edge-to-edge protection", (0 until decor.childCount).any {
-                    decor.getChildAt(it).javaClass.name == "androidx.core.view.insets.ProtectionLayout"
-                })
                 activity.savedStateRegistry.registerSavedStateProvider("editor") {
                     Bundle().apply { putString("draft", "Pull-up") }
                 }

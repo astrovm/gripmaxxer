@@ -36,6 +36,7 @@ class FloatingTimerTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val manager = context.getSystemService(WindowManager::class.java)
     private val windows: ShadowWindowManagerImpl = Shadow.extract(manager)
+    private var movingView: View? = null
 
     private val log = mutableListOf<String>()
     private val timers = mutableListOf<FloatingTimer>()
@@ -49,7 +50,7 @@ class FloatingTimerTest {
         windows.views.toList().forEach(manager::removeView)
     }
 
-    private fun shownView() = windows.views.single() as LinearLayout
+    private fun shownView() = (movingView ?: windows.views.single()) as LinearLayout
     private fun face() = shownView().getChildAt(0) as LinearLayout
     private fun actions() = shownView().getChildAt(1) as LinearLayout
     private fun params() = shownView().layoutParams as WindowManager.LayoutParams
@@ -92,6 +93,36 @@ class FloatingTimerTest {
 
     /** Lays the timer out at [width] pixels, like the window manager would. */
     private fun layOut(width: Int) = shownView().layout(0, 0, width, 200)
+
+    /** Models a window whose size changes only when a test explicitly lays it out. */
+    private fun withMovementWindow(test: (List<Pair<Int, Int>>) -> Unit) {
+        val positions = mutableListOf<Pair<Int, Int>>()
+        val recording = object : WindowManager by manager {
+            override fun addView(view: View, params: ViewGroup.LayoutParams) {
+                view.layoutParams = params
+                movingView = view
+            }
+
+            override fun updateViewLayout(view: View, params: ViewGroup.LayoutParams) {
+                val position = params as WindowManager.LayoutParams
+                positions += position.x to position.y
+            }
+
+            override fun removeView(view: View) {
+                movingView = null
+            }
+        }
+        val services = Shadow.extract<ShadowContextImpl>(context.baseContext)
+        services.setSystemService(Context.WINDOW_SERVICE, recording)
+        ShadowSettings.setCanDrawOverlays(true)
+        try {
+            test(positions)
+        } finally {
+            timers.forEach(FloatingTimer::hide)
+            movingView = null
+            services.setSystemService(Context.WINDOW_SERVICE, manager)
+        }
+    }
 
     private val margin get() = (12 * context.resources.displayMetrics.density).toInt()
     private val screenWidth get() = context.resources.displayMetrics.widthPixels
@@ -217,8 +248,7 @@ class FloatingTimerTest {
     }
 
     @Test
-    fun onTheRightSideTheActionsGrowToTheLeft() {
-        ShadowSettings.setCanDrawOverlays(true)
+    fun onTheRightSideTheActionsGrowToTheLeft() = withMovementWindow {
         val timer = timer()
         timer.show()
         shownView().layout(15, 0, 55, 200)
@@ -251,42 +281,25 @@ class FloatingTimerTest {
     }
 
     @Test
-    fun theWindowMovesDuringTheDragAndDuringTheSnap() {
-        val positions = mutableListOf<Pair<Int, Int>>()
-        val recording = object : WindowManager by manager {
-            override fun updateViewLayout(view: View, params: ViewGroup.LayoutParams) {
-                val position = params as WindowManager.LayoutParams
-                positions += position.x to position.y
-                manager.updateViewLayout(view, params)
-            }
-        }
-        val services = Shadow.extract<ShadowContextImpl>(context.baseContext)
-        services.setSystemService(Context.WINDOW_SERVICE, recording)
-        ShadowSettings.setCanDrawOverlays(true)
+    fun theWindowMovesDuringTheDragAndDuringTheSnap() = withMovementWindow { positions ->
         val timer = timer()
-        try {
-            timer.show()
-            layOut(40)
-            val startY = params().y
-            touch(MotionEvent.ACTION_DOWN, 100f, 100f)
-            touch(MotionEvent.ACTION_MOVE, 100f + screenWidth, 220f)
-            assertEquals((margin + screenWidth) to (startY + 120), positions.single())
-            touch(MotionEvent.ACTION_UP, 100f + screenWidth, 220f)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
-            assertEquals((screenWidth - 40 - margin) to (startY + 120), positions.last())
-            val updates = positions.size
-            layOut(70)
-            assertEquals(updates + 1, positions.size)
-            assertEquals((screenWidth - 70 - margin) to (startY + 120), positions.last())
-        } finally {
-            timer.hide()
-            services.setSystemService(Context.WINDOW_SERVICE, manager)
-        }
+        timer.show()
+        layOut(40)
+        val startY = params().y
+        touch(MotionEvent.ACTION_DOWN, 100f, 100f)
+        touch(MotionEvent.ACTION_MOVE, 100f + screenWidth, 220f)
+        assertEquals((margin + screenWidth) to (startY + 120), positions.single())
+        touch(MotionEvent.ACTION_UP, 100f + screenWidth, 220f)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertEquals((screenWidth - 40 - margin) to (startY + 120), positions.last())
+        val updates = positions.size
+        layOut(70)
+        assertEquals(updates + 1, positions.size)
+        assertEquals((screenWidth - 70 - margin) to (startY + 120), positions.last())
     }
 
     @Test
-    fun theExactMidpointSnapsLeftAndOnePixelMoreSnapsRight() {
-        ShadowSettings.setCanDrawOverlays(true)
+    fun theExactMidpointSnapsLeftAndOnePixelMoreSnapsRight() = withMovementWindow {
         val timer = timer()
         timer.show()
         layOut(40)
