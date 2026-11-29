@@ -1,4 +1,5 @@
 import org.gradle.api.Project
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -184,6 +185,13 @@ val robolectricRuntimes = files(
 )
 val robolectricDepsFile = layout.buildDirectory.file("robolectric-deps.properties")
 
+fun writeRobolectricDependencies(file: File, paths: Map<String, String>) {
+    val properties = Properties()
+    paths.forEach { (coordinate, path) -> properties.setProperty(coordinate, path) }
+    // Robolectric uses Properties.load(InputStream), which expects escaped ISO-8859-1.
+    file.outputStream().use { properties.store(it, null) }
+}
+
 // Where each runtime is, for Robolectric to read; one it isn't told of fails the tests, not fetched.
 val robolectricDeps = tasks.register("robolectricDeps") {
     val runtimes = robolectricRuntimes
@@ -191,15 +199,29 @@ val robolectricDeps = tasks.register("robolectricDeps") {
     inputs.files(runtimes)
     outputs.file(out)
     doLast {
-        // Keyed by each one's coordinates, their colons escaped, as a properties file reads one as "=".
-        out.get().asFile.writeText(runtimes.files.sortedBy { it.name }.joinToString("") {
-            "org.robolectric\\:android-all-instrumented\\:${it.name.removePrefix("android-all-instrumented-").removeSuffix(".jar")}=${it.absolutePath}\n"
+        writeRobolectricDependencies(out.get().asFile, runtimes.files.associate {
+            "org.robolectric:android-all-instrumented:${it.name.removePrefix("android-all-instrumented-").removeSuffix(".jar")}" to it.absolutePath
         })
     }
 }
 
+val checkRobolectricDeps = tasks.register("checkRobolectricDeps") {
+    group = "verification"
+    description = "Check that Robolectric can read runtime paths with backslashes and non-ASCII letters."
+    doLast {
+        val expected = mapOf(
+            "org.robolectric:android-all-instrumented:windows" to """C:\Users\José\.gradle\runtime.jar""",
+            "org.robolectric:android-all-instrumented:unix" to "/home/José/.gradle/runtime.jar",
+        )
+        val file = temporaryDir.resolve("robolectric-deps.properties")
+        writeRobolectricDependencies(file, expected)
+        val actual = Properties().apply { file.inputStream().use { load(it) } }
+        check(actual == expected) { "Robolectric runtime paths did not round-trip: $actual" }
+    }
+}
+
 tasks.withType<Test>().configureEach {
-    dependsOn(robolectricDeps)
+    dependsOn(robolectricDeps, checkRobolectricDeps)
     systemProperty("robolectric-deps.properties", robolectricDepsFile.get().asFile.path)
     jvmArgs(robolectricJvmArgs)
     testLogging {
