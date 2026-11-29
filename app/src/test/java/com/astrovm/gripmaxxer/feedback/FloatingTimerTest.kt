@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.Layout
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
 import android.view.MotionEvent
@@ -164,10 +165,11 @@ class FloatingTimerTest {
         bold: Boolean = false,
         singleLine: Boolean = false,
     ) = TextView(context).apply {
-        text = value
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
         if (bold) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         if (singleLine) maxLines = 1
+        gravity = Gravity.CENTER
+        text = value
         measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
@@ -404,20 +406,27 @@ class FloatingTimerTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun theLabelAndValueTextSizesEachChangeTheMidpointSnap() = withMovementWindow {
-        val timer = timer()
-        timer.show()
         val cases = listOf("Rest between longer sets" to "0", "Rest" to "0:12:34")
         for ((label, value) in cases) {
+            val timer = timer()
+            timer.show()
             timer.update(label, value, null)
             measureAndLayOut()
             val width = screenWidth - 2 * dp(16)
             val labelWidth = expectedText(label, 12f, width, singleLine = true).measuredWidth
             val valueWidth = expectedText(value, 28f, width, bold = true).measuredWidth
-            assertTrue(maxOf(labelWidth, valueWidth) + 2 * dp(16) > dp(88))
-            val right = assertMidpointSnap(maxOf(labelWidth, valueWidth) + 2 * dp(16))
+            val widthFromText = maxOf(labelWidth, valueWidth) + 2 * dp(16)
+            assertTrue(widthFromText > dp(88))
+            val measuredWidth = shownView().width
+            // A standalone text layout can round its bounds differently from a child view.
+            // Check the text-driven width before using the real window for the exact pixel edge.
+            assertEquals("Width for $label / $value", widthFromText.toDouble(), measuredWidth.toDouble(), 2.0)
+            val right = assertMidpointSnap(measuredWidth)
             timer.hide()
-            timer.show()
+            val next = timer()
+            next.show()
             assertEquals(right, params().x)
+            next.hide()
         }
     }
 
