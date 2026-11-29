@@ -56,7 +56,6 @@ class FloatingTimer(
         setStroke(dp(2), IDLE_STROKE)
     }
     private val actions: LinearLayout = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
         visibility = View.GONE
         setPadding(0, dp(6), 0, 0)

@@ -94,6 +94,16 @@ class FloatingTimerTest {
     /** Lays the timer out at [width] pixels, like the window manager would. */
     private fun layOut(width: Int) = shownView().layout(0, 0, width, 200)
 
+    private fun measureAndLayOut() {
+        val view = shownView()
+        val bounds = context.resources.displayMetrics
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(bounds.widthPixels, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(bounds.heightPixels, View.MeasureSpec.AT_MOST),
+        )
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+    }
+
     /** Models a window whose size changes only when a test explicitly lays it out. */
     private fun withMovementWindow(test: (List<Pair<Int, Int>>) -> Unit) {
         val positions = mutableListOf<Pair<Int, Int>>()
@@ -310,6 +320,47 @@ class FloatingTimerTest {
         drag(0f, 10_000f)
         assertEquals(context.resources.displayMetrics.heightPixels - 200, params().y)
         timer.hide()
+    }
+
+    @Test
+    fun aShortTimerStillSnapsRightAtItsMinimumWidth() = withMovementWindow {
+        val timer = timer()
+        timer.show()
+        timer.update("A", "0", null)
+        measureAndLayOut()
+
+        val minWidth = (88 * context.resources.displayMetrics.density).toInt()
+        drag((screenWidth / 2 - minWidth / 2 + 1 - params().x).toFloat(), 0f)
+        val expectedX = screenWidth - minWidth - margin
+        assertEquals(expectedX, params().x)
+        timer.hide()
+        timer().show()
+        assertEquals(expectedX, params().x)
+    }
+
+    @Test
+    fun theExpandedTimerUsesTheWidthOfItsStackedRowsToSnap() = withMovementWindow {
+        val timer = timer()
+        timer.show()
+        timer.update("Rest between sets", "1:23", null)
+        tap()
+        measureAndLayOut()
+
+        val window = shownView()
+        val face = face()
+        val actions = actions()
+        val label = face.getChildAt(0)
+        val value = face.getChildAt(1)
+        // Use the measured child widths, independently of how the parent combined them.
+        val expectedWidth = maxOf(maxOf(label.measuredWidth, value.measuredWidth), actions.measuredWidth) +
+            window.paddingLeft + window.paddingRight
+        drag((screenWidth / 2 - expectedWidth / 2 - params().x).toFloat(), 0f)
+        assertEquals(margin, params().x)
+        assertTrue(label.bottom <= value.top)
+        assertTrue(face.bottom <= actions.top)
+        timer.hide()
+        timer().show()
+        assertEquals(margin, params().x)
     }
 
     @Test

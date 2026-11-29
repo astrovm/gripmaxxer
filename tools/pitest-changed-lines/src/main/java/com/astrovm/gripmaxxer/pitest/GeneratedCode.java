@@ -4,7 +4,6 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
@@ -21,7 +20,7 @@ import org.objectweb.asm.tree.analysis.SourceValue;
 /**
  * What Kotlin and Compose add to the app's code rather than what it says, which no test of the app
  * can tell is changed:
- * - Compose's bit masks of which arguments changed ($changed, $dirty, $default) and of which classes
+ * - Compose's bit masks of which arguments changed ($changed, $dirty) and of which classes
  *   are stable ($stable), and its checks on the Composer, like whether to skip. They only change how
  *   much gets drawn again.
  * - A coroutine's state machine: whether a call suspended, and the Unit it returns, which nothing reads.
@@ -30,7 +29,7 @@ import org.objectweb.asm.tree.analysis.SourceValue;
  */
 final class GeneratedCode {
 
-    private static final Pattern MASK = Pattern.compile("\\$+(changed|dirty|default)\\d*(?:\\\\\\d+)?");
+    private static final Pattern MASK = Pattern.compile("\\$+(changed|dirty)\\d*(?:\\\\\\d+)?");
     private static final Pattern CACHE_INVALID = Pattern.compile("invalid\\\\\\d+");
     private static final Set<String> COMPOSER = Set.of(
         "androidx/compose/runtime/Composer",
@@ -42,7 +41,6 @@ final class GeneratedCode {
     private final MethodNode method;
     private final boolean suspendLambda;
     private final Frame<SourceValue>[] frames;
-    private final Set<Integer> composerMaskSlots;
 
     /** For [method] of the class [owner], which extends [superName]; null when it can't be read. */
     static GeneratedCode of(String owner, String superName, MethodNode method) {
@@ -57,14 +55,12 @@ final class GeneratedCode {
         this.method = method;
         this.suspendLambda = suspendLambda;
         this.frames = frames;
-        this.composerMaskSlots = composerMaskSlots(method);
     }
 
     /** Whether the instruction at [index] works on what Kotlin or Compose keep rather than on the app's own values. */
     boolean at(int index) {
         AbstractInsnNode insn = method.instructions.get(index);
-        return cacheInvalidation(insn) || composerEnumNullCheck(insn)
-            || returnsSuspensionMarker(insn) || takesGenerated(insn, new HashSet<>());
+        return cacheInvalidation(insn) || composerEnumNullCheck(insn) || takesGenerated(insn, new HashSet<>());
     }
 
     // The OR of two compiler comparisons can have only ICONST producers in the analysis frame.
@@ -106,21 +102,6 @@ final class GeneratedCode {
         AbstractInsnNode next = insn.getNext();
         while (next != null && next.getOpcode() < 0) next = next.getNext();
         return next;
-    }
-
-    // A tail suspend call duplicates its result, compares it to the marker and returns the
-    // duplicate only if they are equal. Altering that return breaks coroutine dispatch.
-    private boolean returnsSuspensionMarker(AbstractInsnNode insn) {
-        if (insn.getOpcode() != Opcodes.ARETURN) return false;
-        AbstractInsnNode branch = insn.getPrevious();
-        while (branch != null && branch.getOpcode() < 0) branch = branch.getPrevious();
-        if (branch == null || branch.getOpcode() != Opcodes.IF_ACMPNE) return false;
-        Frame<SourceValue> before = frames[method.instructions.indexOf(branch)];
-        Frame<SourceValue> after = frames[method.instructions.indexOf(insn)];
-        if (before == null || after == null) return false;
-        return before.getStack(before.getStackSize() - 1).insns.stream().anyMatch(source ->
-            source instanceof MethodInsnNode call && call.name.equals("getCOROUTINE_SUSPENDED") && kotlinsOwn(call)
-        ) && before.getStack(before.getStackSize() - 2).equals(after.getStack(after.getStackSize() - 1));
     }
 
     private boolean takesGenerated(AbstractInsnNode insn, Set<AbstractInsnNode> seen) {
@@ -168,34 +149,14 @@ final class GeneratedCode {
     /** A mask by its name, or an int kept in a local of its own, by what was stored there. */
     private boolean generated(VarInsnNode load, Set<AbstractInsnNode> seen) {
         Set<AbstractInsnNode> stores = storesTo(load);
-        if (MASK.matcher(nameOf(load)).matches() || composerMaskSlots.contains(load.var) && stores.isEmpty()) return true;
+        // A default-argument mask (which may be unnamed) can choose an app-supplied value.
+        // Do not infer a skip mask from an argument's position or treat a default mask as one.
+        if (MASK.matcher(nameOf(load)).matches()) return true;
         for (AbstractInsnNode store : stores) {
             if (!seen.add(store)) continue;
             if (store.getOpcode() == Opcodes.ISTORE && takesGenerated(store, seen)) return true;
         }
         return false;
-    }
-
-    // Some Compose versions omit the default mask from the local variable table. App arguments
-    // are before the compiler's $composer argument. Only trailing int arguments are masks.
-    private static Set<Integer> composerMaskSlots(MethodNode method) {
-        if (method.localVariables == null) return Set.of();
-        Set<Integer> masks = new HashSet<>();
-        boolean composer = false;
-        int slot = (method.access & Opcodes.ACC_STATIC) == 0 ? 1 : 0;
-        for (Type type : Type.getArgumentTypes(method.desc)) {
-            if (composer) {
-                if (!type.equals(Type.INT_TYPE)) return Set.of();
-                masks.add(slot);
-            } else if (type.getDescriptor().equals("Landroidx/compose/runtime/Composer;")) {
-                int currentSlot = slot;
-                composer = method.localVariables.stream().anyMatch(local ->
-                    local.index == currentSlot && local.name.equals("$composer")
-                );
-            }
-            slot += type.getSize();
-        }
-        return masks;
     }
 
     /**

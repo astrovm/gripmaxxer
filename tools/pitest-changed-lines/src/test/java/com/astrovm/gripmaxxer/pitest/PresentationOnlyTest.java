@@ -29,6 +29,18 @@ public class PresentationOnlyTest {
     }
 
     @Test
+    public void measuringTheTimerIsPartOfDragBehavior() {
+        String timer = "com/astrovm/gripmaxxer/feedback/FloatingTimer";
+        String layout = "android/widget/LinearLayout";
+        MethodNode method = new MethodNode();
+        method.name = "<init>";
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call(layout, "setMinimumWidth", "(I)V")));
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call(layout, "setOrientation", "(I)V")));
+        method.name = "createFace";
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call(layout, "setOrientation", "(I)V")));
+    }
+
+    @Test
     public void aBlankLoadingBoxDoesNotHideAnAppScreen() {
         String app = "com/astrovm/gripmaxxer/ui/GripmaxxerAppKt";
         String boxOwner = "androidx/compose/foundation/layout/BoxKt";

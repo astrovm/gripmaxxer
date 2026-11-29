@@ -17,7 +17,7 @@ final class PresentationOnly {
     private static final String TIMER = "com/astrovm/gripmaxxer/feedback/FloatingTimer";
 
     private static final Set<String> TEXT_STYLE = Set.of("setTextColor", "setTextSize", "setGravity", "setMaxLines", "setTypeface");
-    private static final Set<String> LAYOUT_STYLE = Set.of("setOrientation", "setGravity", "setMinimumWidth", "setPadding", "setBackground");
+    private static final Set<String> LAYOUT_STYLE = Set.of("setGravity", "setPadding", "setBackground");
     private static final Set<String> DRAWABLE_STYLE = Set.of("setColor", "setStroke", "setCornerRadius", "setShape");
     private static final Set<String> ACTION_STYLE = Set.of("setImageResource", "setLayoutParams", "setPadding", "setBackground");
 
@@ -79,7 +79,7 @@ final class PresentationOnly {
 
     private static boolean timerStyle(String method, String owner, String name) {
         // The timer's native view tree uses these setters only for drawing and spacing.
-        // Gesture callbacks, movement math, view attachment and layout updates are still tested.
+        // Orientation and minimum width affect the measured snap point, so they stay in scope.
         return (method.equals("<init>") && owner.equals("android/widget/TextView") && TEXT_STYLE.contains(name))
             || ((method.equals("<init>") || method.equals("createFace"))
                 && owner.equals("android/widget/LinearLayout") && LAYOUT_STYLE.contains(name))

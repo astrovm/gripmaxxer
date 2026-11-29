@@ -29,28 +29,27 @@ public class GeneratedCodeTest {
     }
 
     @Test
-    public void theComposeDefaultMaskCanHaveTwoDollarSigns() {
+    public void aDefaultMaskCanSelectAnApplicationValue() {
         MethodNode method = checking(m -> {
             m.visitVarInsn(Opcodes.ILOAD, 2);
             m.visitInsn(Opcodes.ICONST_2);
             m.visitInsn(Opcodes.IAND);
         });
         method.localVariables.stream().filter(local -> local.index == 2).findFirst().orElseThrow().name = "$$default";
-        assertTrue(generated(method, Opcodes.IAND));
-        assertTrue(generated(method, Opcodes.IFEQ));
+        assertFalse(generated(method, Opcodes.IAND));
+        assertFalse(generated(method, Opcodes.IFEQ));
     }
 
     @Test
-    public void anUnnamedComposeMaskStillFollowsTheComposerArgument() {
+    public void anUnnamedArgumentAfterTheComposerIsNotNecessarilyASkipMask() {
         MethodNode method = checking(m -> {
             m.visitVarInsn(Opcodes.ILOAD, 2);
             m.visitInsn(Opcodes.ICONST_2);
             m.visitInsn(Opcodes.IAND);
         });
         method.localVariables.removeIf(local -> local.index == 2);
-        assertTrue(generated(method, Opcodes.IAND));
-        method.localVariables.stream().filter(local -> local.index == 1).findFirst().orElseThrow().name = "appComposer";
         assertFalse(generated(method, Opcodes.IAND));
+        assertFalse(generated(method, Opcodes.IFEQ));
     }
 
     @Test
@@ -229,9 +228,9 @@ public class GeneratedCodeTest {
     }
 
     @Test
-    public void tailSuspendReturnOnlyFiltersTheComparedMarker() {
+    public void aTailSuspendReturnMustNotReportCompletionBeforeTheCallResumes() {
         MethodNode method = tailReturn("kotlin/coroutines/intrinsics/IntrinsicsKt", "getCOROUTINE_SUSPENDED");
-        assertTrue(generated(method, OBJECT, Opcodes.ARETURN, false));
+        assertFalse(generated(method, OBJECT, Opcodes.ARETURN, false));
         assertFalse(generated(method, OBJECT, Opcodes.ARETURN, true));
         MethodNode regular = tailReturn("com/astrovm/gripmaxxer/ScreenKt", "getDefault");
         assertFalse(generated(regular, OBJECT, Opcodes.ARETURN, false));
