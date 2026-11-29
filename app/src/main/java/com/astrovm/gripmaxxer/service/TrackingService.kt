@@ -43,6 +43,7 @@ import com.astrovm.gripmaxxer.ui.formatDuration
 import com.astrovm.gripmaxxer.ui.formatResult
 import com.astrovm.gripmaxxer.ui.theme.accentColor
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -163,6 +164,8 @@ class TrackingService : LifecycleService() {
 
     override fun onDestroy() {
         val app = container
+        // Stop mode switches and timer updates before closing the resources they use.
+        lifecycleScope.cancel()
         camera?.stop()
         if (screenReceiverRegistered) unregisterReceiver(screenReceiver)
         if (::sensors.isInitialized) {

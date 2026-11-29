@@ -155,6 +155,26 @@ class PocketTrackerTest {
     }
 
     @Test
+    fun movementBeforeTheHangDoesNotCountAsItsFirstPullUp() {
+        val run = Run(Exercise.PULL_UP)
+        run.moves.lean(65f, 1_000)
+        run.moves.still(500)
+        run.moves.lean(5f, 400)
+        run.moves.still(360)
+
+        // This pull-like movement starts too early. Its peak settles just as the phone has
+        // been upright long enough to start a hang, so the new set must not inherit that rep.
+        run.moves.pullUp()
+        assertTrue(run.state.inSet)
+        assertEquals(0, run.state.reps)
+        assertEquals(0, run.beeps)
+
+        run.moves.pullUp()
+        assertEquals(1, run.state.reps)
+        assertEquals(1, run.beeps)
+    }
+
+    @Test
     fun legRaises() {
         val run = Run(Exercise.HANGING_LEG_RAISE)
         run.moves.jumpToBar()

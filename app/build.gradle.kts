@@ -162,11 +162,13 @@ configurations.matching { it.isCanBeResolved }.configureEach {
     )
 }
 
-// Robolectric's Android 16 runtime reaches into JDK internals.
+// Robolectric's Android 16 runtime reaches into JDK internals and loads native code.
+// MockK attaches a Java agent to the test process.
 val robolectricJvmArgs = listOf(
     "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
     "--add-opens=java.base/java.io=ALL-UNNAMED",
     "--enable-native-access=ALL-UNNAMED",
+    "-XX:+EnableDynamicAgentLoading",
 )
 
 // The Android runtime the tests run on, fetched by Gradle with its caches rather than by Robolectric
