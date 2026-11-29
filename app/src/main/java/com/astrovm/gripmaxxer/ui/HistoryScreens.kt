@@ -59,7 +59,7 @@ fun summary(exercise: Exercise, workout: Workout): String {
 fun HistoryScreen(viewModel: MainViewModel) {
     val history by viewModel.history.collectAsStateWithLifecycle()
     if (history == Loadable.Loading) return
-    val workouts = history.loadedValue.orEmpty()
+    val workouts = history.value.orEmpty()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),

@@ -30,7 +30,7 @@ import org.objectweb.asm.tree.analysis.SourceValue;
  */
 final class GeneratedCode {
 
-    private static final Pattern MASK = Pattern.compile("\\$+(changed|dirty|default)\\d*");
+    private static final Pattern MASK = Pattern.compile("\\$+(changed|dirty|default)\\d*(?:\\\\\\d+)?");
     private static final Pattern CACHE_INVALID = Pattern.compile("invalid\\\\\\d+");
     private static final Set<String> COMPOSER = Set.of(
         "androidx/compose/runtime/Composer",

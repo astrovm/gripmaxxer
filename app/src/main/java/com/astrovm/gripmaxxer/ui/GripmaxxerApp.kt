@@ -50,7 +50,7 @@ private fun Screens(
     tab: Tab,
     openWorkoutId: Long?,
 ) {
-    val activeWorkout = active.loadedValue
+    val activeWorkout = active.value
     when {
         active is Loadable.Loading -> Box(Modifier.fillMaxSize())
         activeWorkout != null -> LiveWorkoutScreen(viewModel, activeWorkout)

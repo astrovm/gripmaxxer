@@ -54,6 +54,19 @@ public class GeneratedCodeTest {
     }
 
     @Test
+    public void anInlinedComposeMaskCanHaveAScopeNumber() {
+        MethodNode method = checking(m -> {
+            m.visitInsn(Opcodes.ICONST_1);
+            m.visitVarInsn(Opcodes.ISTORE, 3);
+            m.visitVarInsn(Opcodes.ILOAD, 3);
+            m.visitInsn(Opcodes.ICONST_2);
+            m.visitInsn(Opcodes.IAND);
+        });
+        method.localVariables.stream().filter(local -> local.index == 3).findFirst().orElseThrow().name = "$changed\\14";
+        assertTrue(generated(method, Opcodes.IAND));
+    }
+
+    @Test
     public void theComposeRememberInvalidationFlagIsNotAnApplicationBoolean() {
         assertTrue(generated(rememberInvalidation("invalid\\13", "rememberedValue"), Opcodes.IOR));
         assertFalse(generated(rememberInvalidation("userChoice", "rememberedValue"), Opcodes.IOR));

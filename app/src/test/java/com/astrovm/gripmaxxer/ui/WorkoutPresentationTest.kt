@@ -16,9 +16,9 @@ class WorkoutPresentationTest {
     @Test
     fun aLoadingWorkoutAndAReadyEmptyWorkoutHaveNoValue() {
         val loading: Loadable<String?> = Loadable.Loading
-        assertNull(loading.loadedValue)
-        assertNull(Loadable.Ready<String?>(null).loadedValue)
-        assertEquals("open workout", Loadable.Ready("open workout").loadedValue)
+        assertNull(loading.value)
+        assertNull(Loadable.Ready<String?>(null).value)
+        assertEquals("open workout", Loadable.Ready("open workout").value)
     }
 
     @Test

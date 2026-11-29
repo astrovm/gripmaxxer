@@ -409,7 +409,11 @@ internal fun cameraPanel(live: LiveState, frame: CameraFrame?): CameraPanel = wh
     else -> CameraPanel.STARTING
 }
 
-internal data class WorkoutNote(val text: String, val rest: Boolean)
+internal data class WorkoutNote(
+    val text: String,
+    // The note text identifies its meaning. This flag only chooses its decorative icon.
+    @get:PresentationOnly val rest: Boolean,
+)
 
 internal fun workoutNotes(restMs: Long?, stats: ExerciseStats?, exercise: Exercise): List<WorkoutNote> = buildList {
     restMs?.let { add(WorkoutNote("Rest ${formatDuration(it)}", rest = true)) }
