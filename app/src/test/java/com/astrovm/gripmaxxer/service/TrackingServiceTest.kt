@@ -65,6 +65,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -84,6 +85,8 @@ import org.robolectric.shadows.ShadowTextToSpeech
 import org.robolectric.shadows.ShadowToneGenerator
 import org.robolectric.shadows.ShadowTransportControls
 import org.robolectric.shadows.ShadowWindowManagerImpl
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = GripApp::class)
@@ -383,8 +386,9 @@ class TrackingServiceTest {
     @Test
     fun cameraFramesReachTheWorkoutAndImagesAreOnlyCopiedForVisiblePreview() {
         val analyzer = slot<ImageAnalysis.Analyzer>()
+        val executor = slot<Executor>()
         val analysis = mockk<ImageAnalysis>()
-        every { analysis.setAnalyzer(any(), capture(analyzer)) } answers {}
+        every { analysis.setAnalyzer(capture(executor), capture(analyzer)) } answers {}
         mockkConstructor(ImageAnalysis.Builder::class)
         every { anyConstructed<ImageAnalysis.Builder>().build() } returns analysis
 
@@ -421,6 +425,7 @@ class TrackingServiceTest {
         settle { app.container.preview.value?.image === previewImage }
         service.destroyService()
         verify(exactly = 1) { detector.close() }
+        assertThrows(RejectedExecutionException::class.java) { executor.captured.execute {} }
     }
 
     @Test
@@ -559,7 +564,8 @@ class TrackingServiceTest {
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
         val accelerometer = addSensor(Sensor.TYPE_ACCELEROMETER)
         startWorkout(Exercise.SQUAT)
-        val service = service()
+        val wallNow = System.currentTimeMillis()
+        val service = ServiceController.of(TrackingService { wallNow }, null).create().also(runningServices::add)
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
         waitMs(15_000)
         val controller = app.container.controller
@@ -567,18 +573,16 @@ class TrackingServiceTest {
 
         // Replay a short queue of readings that arrived late. Sensor events use boot time,
         // but the workout history records the wall-clock time of the sample that closed the set.
-        val firstWallMs = System.currentTimeMillis() - 12_000L
-        var finishedSampleMs: LongRange? = null
+        val firstWallMs = wallNow - 12_000L
+        val firstBootNs = SystemClock.elapsedRealtimeNanos() - 12_000_000_000L
+        var finishedSampleMs: Long? = null
         val moves = PocketMoves(firstWallMs) { motion, sampleMs ->
-            val wallBefore = System.currentTimeMillis()
-            val queuedForMs = wallBefore - sampleMs
             val event = SensorEventBuilder.newBuilder(accelerometer, floatArrayOf(motion.x, motion.y, motion.z))
-                .setTimestamp(SystemClock.elapsedRealtimeNanos() - queuedForMs * 1_000_000L)
+                .setTimestamp(firstBootNs + (sampleMs - firstWallMs) * 1_000_000L)
                 .build()
             shadowOf(sensors).sendSensorEventToListeners(event, accelerometer)
             if (finishedSampleMs == null && controller.live.value.lastSet != null) {
-                // Robolectric pauses the boot clock, but the JVM's wall clock can advance during delivery.
-                finishedSampleMs = sampleMs..(sampleMs + System.currentTimeMillis() - wallBefore)
+                finishedSampleMs = sampleMs
             }
         }
         moves.still(2_000)
@@ -589,9 +593,8 @@ class TrackingServiceTest {
         assertEquals(2, controller.live.value.reps)
         moves.still(6_000)
         val expectedAt = requireNotNull(finishedSampleMs)
-        val finishedAt = requireNotNull(controller.live.value.lastSet).endedAtMs
-        assertTrue("Finished at $finishedAt, expected $expectedAt", finishedAt in expectedAt)
-        settle { runBlocking { app.container.workouts.active.first() }?.sets?.singleOrNull()?.completedAtMs == finishedAt }
+        assertEquals(expectedAt, requireNotNull(controller.live.value.lastSet).endedAtMs)
+        settle { runBlocking { app.container.workouts.active.first() }?.sets?.singleOrNull()?.completedAtMs == expectedAt }
         service.destroyService()
     }
 

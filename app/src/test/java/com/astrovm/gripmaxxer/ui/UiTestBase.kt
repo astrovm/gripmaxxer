@@ -2,6 +2,7 @@ package com.astrovm.gripmaxxer.ui
 
 import android.app.Application
 import android.content.Intent
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -10,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollAction
@@ -48,6 +50,7 @@ abstract class UiTestBase {
     protected val container get() = app.container
     protected var access = Access(camera = true, notifications = true, overlay = true)
     protected lateinit var viewModel: MainViewModel
+    protected lateinit var hostView: View
     protected val openedLinks = mutableListOf<String>()
 
     /** What the permission dialog answers. */
@@ -95,6 +98,7 @@ abstract class UiTestBase {
     protected fun launch() {
         viewModel = MainViewModel(container) { access }
         compose.setContent {
+            hostView = LocalView.current
             CompositionLocalProvider(
                 LocalActivityResultRegistryOwner provides registryOwner,
                 LocalUriHandler provides object : UriHandler {

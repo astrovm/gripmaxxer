@@ -83,7 +83,8 @@ class PoseCameraTest {
         val landmarks = mapOf(
             PoseLandmark.NOSE to landmark(10f, 20f, 0.9f),
             PoseLandmark.LEFT_WRIST to landmark(30f, 40f, 0.6f),
-            PoseLandmark.LEFT_SHOULDER to landmark(50f, 60f, 0.2f),
+            PoseLandmark.LEFT_SHOULDER to landmark(50f, 60f, 0.5f),
+            PoseLandmark.LEFT_ANKLE to landmark(70f, 80f, 0.49f),
         )
         return mockk { every { getPoseLandmark(any()) } answers { landmarks[firstArg()] } }
     }
@@ -107,7 +108,10 @@ class PoseCameraTest {
         camera().analyze(proxy)
 
         val frame = nextFrame()
-        assertEquals(mapOf(Joint.NOSE to Point(10f, 20f), Joint.LEFT_WRIST to Point(30f, 40f)), frame.pose!!.joints)
+        assertEquals(
+            mapOf(Joint.NOSE to Point(10f, 20f), Joint.LEFT_WRIST to Point(30f, 40f), Joint.LEFT_SHOULDER to Point(50f, 60f)),
+            frame.pose?.joints,
+        )
         // Rotated upright: the portrait size of a landscape sensor image.
         assertEquals(480, frame.width)
         assertEquals(640, frame.height)

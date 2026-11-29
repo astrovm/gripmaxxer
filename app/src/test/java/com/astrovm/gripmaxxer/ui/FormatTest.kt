@@ -9,6 +9,12 @@ import org.junit.Test
 class FormatTest {
 
     @Test
+    fun workoutNotificationPermissionStartsOnAndroid13() {
+        org.junit.Assert.assertFalse(supportsNotificationPermission(32))
+        org.junit.Assert.assertTrue(supportsNotificationPermission(33))
+    }
+
+    @Test
     fun durations() {
         assertEquals("0:00", formatDuration(-5))
         assertEquals("0:07", formatDuration(7_900))

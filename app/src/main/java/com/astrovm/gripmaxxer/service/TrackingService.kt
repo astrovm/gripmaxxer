@@ -61,7 +61,8 @@ import kotlinx.coroutines.launch
  * and the motion sensors count instead. Turning the screen on outside a pocket restores
  * the camera.
  */
-class TrackingService : LifecycleService() {
+class TrackingService internal constructor(private val wallClockMs: () -> Long) : LifecycleService() {
+    constructor() : this(System::currentTimeMillis)
 
     private var camera: PoseCamera? = null
     private lateinit var sensors: SensorManager
@@ -136,7 +137,7 @@ class TrackingService : LifecycleService() {
         // Ticks so the rest time on the floating timer keeps counting between frames.
         val clock = flow {
             while (true) {
-                emit(System.currentTimeMillis())
+                emit(wallClockMs())
                 delay(1_000)
             }
         }
@@ -270,7 +271,7 @@ class TrackingService : LifecycleService() {
             // Sensor time runs on the boot clock. Line it up with the wall clock sets are saved in.
             val ageMs = (SystemClock.elapsedRealtimeNanos() - event.timestamp) / 1_000_000
             val (x, y, z) = event.values
-            onMotion(Motion(x, y, z), System.currentTimeMillis() - ageMs)
+            onMotion(Motion(x, y, z), wallClockMs() - ageMs)
         }
 
         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit

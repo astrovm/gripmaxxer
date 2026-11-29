@@ -33,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.astrovm.gripmaxxer.data.Workout
 import com.astrovm.gripmaxxer.tracking.Exercise
+import java.util.UUID
 
 /** "3 sets, 24 reps" or "2 sets, 1:40". */
 fun summary(exercise: Exercise, workout: Workout): String {
@@ -134,7 +134,7 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
     // Adding a set: first pick the exercise, then fill in the editor.
     var picking by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf<Exercise?>(null) }
-    var addCount by rememberSaveable { mutableIntStateOf(0) }
+    var addKey by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
     val deleteSet = rememberDeleteWithUndo(viewModel, snackbar)
     val current = workout ?: return
@@ -147,7 +147,7 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
 
     fun startAdding(exercise: Exercise) {
         picking = false
-        addCount++
+        addKey = UUID.randomUUID().toString()
         adding = exercise
     }
 
@@ -206,7 +206,7 @@ fun WorkoutDetailScreen(viewModel: MainViewModel) {
             }
             val newExercise = adding
             when {
-                newExercise != null -> item(key = "new-$addCount") {
+                newExercise != null -> item(key = addKey) {
                     SetEditor(
                         exercise = newExercise,
                         existing = null,

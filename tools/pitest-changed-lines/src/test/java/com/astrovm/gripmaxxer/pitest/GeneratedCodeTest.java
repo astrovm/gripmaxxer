@@ -136,6 +136,53 @@ public class GeneratedCodeTest {
         assertFalse(generated(method, OBJECT, Opcodes.ARETURN, false));
     }
 
+    @Test
+    public void composerRestartScopeCheckIsNotAnApplicationNullCheck() {
+        MethodNode scope = nullCheck("androidx/compose/runtime/Composer", "endRestartGroup");
+        MethodNode frame = nullCheck("com/astrovm/gripmaxxer/camera/CameraFrame", "getImage");
+        assertTrue(generated(scope, Opcodes.IFNULL));
+        assertFalse(generated(frame, Opcodes.IFNULL));
+    }
+
+    @Test
+    public void tailSuspendReturnOnlyFiltersTheComparedMarker() {
+        MethodNode method = tailReturn("kotlin/coroutines/intrinsics/IntrinsicsKt", "getCOROUTINE_SUSPENDED");
+        assertTrue(generated(method, OBJECT, Opcodes.ARETURN, false));
+        assertFalse(generated(method, OBJECT, Opcodes.ARETURN, true));
+        MethodNode regular = tailReturn("com/astrovm/gripmaxxer/ScreenKt", "getDefault");
+        assertFalse(generated(regular, OBJECT, Opcodes.ARETURN, false));
+    }
+
+    private static MethodNode nullCheck(String owner, String name) {
+        MethodNode method = new MethodNode(Opcodes.ACC_STATIC, "check", "(L" + owner + ";)V", null, null);
+        Label done = new Label();
+        method.visitVarInsn(Opcodes.ALOAD, 0);
+        boolean composer = owner.endsWith("/Composer");
+        method.visitMethodInsn(composer ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL, owner, name, "()Ljava/lang/Object;", composer);
+        method.visitInsn(Opcodes.DUP);
+        method.visitJumpInsn(Opcodes.IFNULL, done);
+        method.visitInsn(Opcodes.NOP);
+        method.visitLabel(done);
+        method.visitInsn(Opcodes.POP);
+        method.visitInsn(Opcodes.RETURN);
+        method.visitMaxs(2, 1);
+        return method;
+    }
+
+    private static MethodNode tailReturn(String owner, String marker) {
+        return returning(method -> {
+            Label complete = new Label();
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, SCREEN, "save", "()Ljava/lang/Object;", false);
+            method.visitInsn(Opcodes.DUP);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, owner, marker, "()Ljava/lang/Object;", false);
+            method.visitJumpInsn(Opcodes.IF_ACMPNE, complete);
+            method.visitInsn(Opcodes.ARETURN);
+            method.visitLabel(complete);
+            method.visitInsn(Opcodes.POP);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, SCREEN, "result", "()Ljava/lang/Object;", false);
+        }, "save");
+    }
+
     private static boolean generated(MethodNode method, int opcode) {
         return generated(method, OBJECT, opcode, false);
     }

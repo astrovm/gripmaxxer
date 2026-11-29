@@ -57,7 +57,23 @@ final class GeneratedCode {
 
     /** Whether the instruction at [index] works on what Kotlin or Compose keep rather than on the app's own values. */
     boolean at(int index) {
-        return takesGenerated(method.instructions.get(index), new HashSet<>());
+        AbstractInsnNode insn = method.instructions.get(index);
+        return returnsSuspensionMarker(insn) || takesGenerated(insn, new HashSet<>());
+    }
+
+    // A tail suspend call duplicates its result, compares it to the marker and returns the
+    // duplicate only if they are equal. Altering that return breaks coroutine dispatch.
+    private boolean returnsSuspensionMarker(AbstractInsnNode insn) {
+        if (insn.getOpcode() != Opcodes.ARETURN) return false;
+        AbstractInsnNode branch = insn.getPrevious();
+        while (branch != null && branch.getOpcode() < 0) branch = branch.getPrevious();
+        if (branch == null || branch.getOpcode() != Opcodes.IF_ACMPNE) return false;
+        Frame<SourceValue> before = frames[method.instructions.indexOf(branch)];
+        Frame<SourceValue> after = frames[method.instructions.indexOf(insn)];
+        if (before == null || after == null) return false;
+        return before.getStack(before.getStackSize() - 1).insns.stream().anyMatch(source ->
+            source instanceof MethodInsnNode call && call.name.equals("getCOROUTINE_SUSPENDED") && kotlinsOwn(call)
+        ) && before.getStack(before.getStackSize() - 2).equals(after.getStack(after.getStackSize() - 1));
     }
 
     private boolean takesGenerated(AbstractInsnNode insn, Set<AbstractInsnNode> seen) {
@@ -76,7 +92,7 @@ final class GeneratedCode {
             if (kotlinsOwn(source) || composersOwn(source)) return true;
             if (source.getOpcode() == Opcodes.ILOAD && generated((VarInsnNode) source, seen)) return true;
             if (source.getOpcode() == Opcodes.ALOAD && heldKotlinsOwn((VarInsnNode) source)) return true;
-            if (arithmetic(source.getOpcode()) && takesGenerated(source, seen)) return true;
+            if ((arithmetic(source.getOpcode()) || source.getOpcode() == Opcodes.DUP) && takesGenerated(source, seen)) return true;
         }
         return false;
     }
@@ -146,7 +162,7 @@ final class GeneratedCode {
         if (opcode >= Opcodes.IFEQ && opcode <= Opcodes.IFLE) return 1;
         if (opcode == Opcodes.IFNULL || opcode == Opcodes.IFNONNULL) return 1;
         if (opcode >= Opcodes.IF_ICMPEQ && opcode <= Opcodes.IF_ACMPNE) return 2;
-        if (opcode == Opcodes.ISTORE || opcode == Opcodes.ARETURN) return 1;
+        if (opcode == Opcodes.ISTORE || opcode == Opcodes.ARETURN || opcode == Opcodes.DUP) return 1;
         return arithmetic(opcode) ? 2 : 0;
     }
 

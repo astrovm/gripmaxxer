@@ -3,6 +3,7 @@ package com.astrovm.gripmaxxer.ui
 import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.hasSetTextAction
@@ -22,12 +23,15 @@ import com.astrovm.gripmaxxer.tracking.Poses
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.annotation.GraphicsMode
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.Color
 
 class WorkoutUiTest : UiTestBase() {
 
@@ -59,16 +63,47 @@ class WorkoutUiTest : UiTestBase() {
     }
 
     @Test
+    fun theWorkoutClockShowsElapsedTimeAndSetsKeepTheirOrder() {
+        startWorkout("Pull-up")
+        waitForText("0:0", substring = true)
+        compose.onNodeWithText("Sets").assertExists()
+        val id = runBlocking { requireNotNull(container.workouts.active.first()).id }
+        runBlocking {
+            container.workouts.addSet(id, Exercise.PULL_UP, reps = 6, durationMs = 0, completedAtMs = 1_000)
+            container.workouts.addSet(id, Exercise.PULL_UP, reps = 9, durationMs = 0, completedAtMs = 2_000)
+        }
+        waitForText("6 reps")
+        compose.onAllNodesWithText("Pull-up").assertCountEquals(1)
+        compose.onNodeWithText("6 reps").tap()
+        field("6").type("17")
+
+        runBlocking {
+            val newest = requireNotNull(container.workouts.active.first()).sets.last()
+            container.workouts.deleteSet(newest.id)
+        }
+        waitUntil { compose.onAllNodesWithText("9 reps").fetchSemanticsNodes().isEmpty() }
+        field("17").assertExists()
+    }
+
+    @Test
     fun picksAnExerciseAndStarts() {
         launch()
         waitForText("On the bar")
         compose.onNodeWithText("On the bar").assertIsDisplayed()
         compose.onNodeWithText("On the floor").assertIsDisplayed()
+        compose.onAllNodesWithText("Workout", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithText("Hold", useUnmergedTree = true).fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
+        compose.onAllNodesWithText("Reps", useUnmergedTree = true).fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
+        // The last exercise still has a half-width card, just like a row with two exercises.
+        val paired = compose.onNodeWithText("Push-up").fetchSemanticsNode().boundsInRoot.width
+        assertEquals(paired, compose.onNodeWithText("Squat").fetchSemanticsNode().boundsInRoot.width, 1f)
         compose.onNodeWithText("Squat").tap()
+        assertTrue(compose.onAllNodes(hasText("Squat") and isSelected()).fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithText("Start Squat").tap()
         waitForText("Finish")
         assertEquals(Exercise.SQUAT, container.controller.live.value.exercise)
         assertTrue(container.previewVisible.value)
+        assertTrue(compose.runOnUiThread { hostView.keepScreenOn })
         waitUntil { compose.onAllNodes(hasText("Squat") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Step into frame").assertIsDisplayed()
         feed(Poses.standing, 100)
@@ -81,6 +116,7 @@ class WorkoutUiTest : UiTestBase() {
         grantCamera = false
         launch()
         waitForText("Start Dead hang")
+        compose.onNodeWithText("Gripmaxxer needs the camera to count your reps").assertDoesNotExist()
         compose.onNodeWithText("Start Dead hang").tap()
         waitForText("Gripmaxxer needs the camera to count your reps")
         compose.onNodeWithText("Open app settings").tap()
@@ -89,6 +125,7 @@ class WorkoutUiTest : UiTestBase() {
         grantCamera = true
         compose.onNodeWithText("Start Dead hang").tap()
         waitForText("Finish")
+        assertTrue(viewModel.access.value.camera)
         // Notifications are only asked for once the camera is allowed.
         val camera = android.Manifest.permission.CAMERA
         assertEquals(listOf(camera, camera, android.Manifest.permission.POST_NOTIFICATIONS), permissionRequests)
@@ -143,12 +180,16 @@ class WorkoutUiTest : UiTestBase() {
         waitForText("Holding")
         compose.onNodeWithText("0:02").assertIsDisplayed()
 
-        val image = Bitmap.createBitmap(48, 64, Bitmap.Config.ARGB_8888)
+        val cameraColor = 0xFF39A952.toInt()
+        val image = Bitmap.createBitmap(48, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(cameraColor) }
         val partial = Pose(Poses.deadHang.joints - com.astrovm.gripmaxxer.tracking.Joint.LEFT_ELBOW)
         container.preview.value = CameraFrame(partial, now, 480, 640, image)
         advance()
-        // Drawing the screen draws the skeleton over the camera image.
-        compose.onRoot().captureToImage()
+        // A distinctive solid frame makes it possible to verify the actual preview, not only its slot.
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        assertTrue((0 until pixels.height step 8).any { y ->
+            (0 until pixels.width step 8).any { x -> pixels[x, y] == Color(cameraColor) }
+        })
         container.preview.value = CameraFrame(null, now, 480, 640, image)
         advance()
 
@@ -275,6 +316,7 @@ class WorkoutUiTest : UiTestBase() {
         compose.onNodeWithContentDescription("Counted automatically").assertDoesNotExist()
         compose.onNodeWithText("Add set").tap()
         compose.onNodeWithText("Cancel").tap()
+        compose.onNodeWithText("New Active hang set").assertDoesNotExist()
     }
 
     @Test
@@ -283,9 +325,15 @@ class WorkoutUiTest : UiTestBase() {
         compose.onNodeWithText("Finish").tap()
         compose.onNodeWithText("Nothing logged yet. Discard this workout?").assertIsDisplayed()
         compose.onNodeWithText("Cancel").tap()
+        compose.onNodeWithText("Nothing logged yet. Discard this workout?").assertDoesNotExist()
         compose.onNodeWithText("Finish").tap()
+        container.preview.value = CameraFrame(null, now, 480, 640, null)
+        assertTrue(container.preview.value != null)
         compose.onNodeWithText("Discard").tap()
         waitForText("Start Squat")
+        assertFalse(compose.runOnUiThread { hostView.keepScreenOn })
+        assertFalse(container.previewVisible.value)
+        assertNull(container.preview.value)
         assertNull(runBlocking { container.workouts.active.first() })
     }
 

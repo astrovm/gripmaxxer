@@ -150,12 +150,16 @@ internal fun statsFor(workouts: List<Workout>): List<ExerciseStats> =
             ExerciseStats(
                 exercise = exercise,
                 sets = sets.size,
-                bestReps = sets.maxOf { it.reps },
+                bestReps = sets.bestReps(),
                 totalReps = sets.sumOf { it.reps },
-                bestHoldMs = sets.maxOf { it.durationMs },
+                bestHoldMs = sets.bestHold(),
                 totalHoldMs = sets.sumOf { it.durationMs },
-                lastReps = last.maxOf { it.reps },
-                lastHoldMs = last.maxOf { it.durationMs },
+                lastReps = last.bestReps(),
+                lastHoldMs = last.bestHold(),
             )
         }
         .sortedBy { it.exercise.ordinal }
+
+private fun List<WorkoutSet>.bestReps() = asSequence().map(WorkoutSet::reps).max()
+
+private fun List<WorkoutSet>.bestHold() = asSequence().map(WorkoutSet::durationMs).max()

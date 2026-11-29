@@ -4,6 +4,7 @@ import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -15,6 +16,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import com.astrovm.gripmaxxer.data.Accent
+import com.astrovm.gripmaxxer.data.GripDatabase
+import com.astrovm.gripmaxxer.data.SetEntity
+import com.astrovm.gripmaxxer.data.WorkoutEntity
 import com.astrovm.gripmaxxer.tracking.Exercise
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -25,13 +29,17 @@ class HistoryProfileUiTest : UiTestBase() {
 
     /** A finished workout: pull-ups then a dead hang. */
     private fun finishedWorkout(): Long = runBlocking {
-        val workouts = container.workouts
-        val id = workouts.start(Exercise.PULL_UP)
-        workouts.addSet(id, Exercise.PULL_UP, reps = 8, durationMs = 30_000)
-        workouts.addSet(id, Exercise.PULL_UP, reps = 6, durationMs = 25_000)
-        workouts.addSet(id, Exercise.DEAD_HANG, reps = 0, durationMs = 61_000)
-        workouts.finish(id)
-        id
+        val database = GripDatabase.create(app)
+        try {
+            val dao = database.workoutDao()
+            val id = dao.insert(WorkoutEntity(startedAtMs = 1_000L, endedAtMs = 126_000L, exercise = Exercise.PULL_UP.name))
+            dao.insert(SetEntity(workoutId = id, exercise = Exercise.PULL_UP.name, reps = 8, durationMs = 30_000, completedAtMs = 31_000, tracked = false))
+            dao.insert(SetEntity(workoutId = id, exercise = Exercise.PULL_UP.name, reps = 6, durationMs = 25_000, completedAtMs = 58_000, tracked = false))
+            dao.insert(SetEntity(workoutId = id, exercise = Exercise.DEAD_HANG.name, reps = 0, durationMs = 61_000, completedAtMs = 122_000, tracked = false))
+            id
+        } finally {
+            database.close()
+        }
     }
 
     private fun openTab(name: String) {
@@ -59,11 +67,15 @@ class HistoryProfileUiTest : UiTestBase() {
 
     @Test
     fun detailEditsAndDeletesSets() {
-        finishedWorkout()
+        val id = finishedWorkout()
         openTab("History")
         waitForText("2 sets, 14 reps")
         compose.onNodeWithText("2 sets, 14 reps").tap()
-        waitForText("Took", substring = true)
+        waitForText("Took 2:05")
+        val startedAt = runBlocking { requireNotNull(container.workouts.workout(id).first()).startedAtMs }
+        compose.onNodeWithText(formatDateTime(startedAt)).assertExists()
+        compose.onNodeWithText("Pull-up").assertExists()
+        compose.onNodeWithText("2", useUnmergedTree = true).assertExists()
 
         compose.onNodeWithText("8 reps").tap()
         compose.onNode(hasSetTextAction() and hasText("8"))
@@ -100,12 +112,14 @@ class HistoryProfileUiTest : UiTestBase() {
         compose.onNodeWithText("Squat").tap()
         waitForText("New Squat set")
         compose.onNodeWithText("Cancel").tap()
+        compose.onNodeWithText("New Squat set").assertDoesNotExist()
 
         // Back closes the picker, not the workout.
         scrollTo("Add set")
         compose.onNodeWithText("Add set").tap()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         waitForText("Add set")
+        compose.onNodeWithText("Squat").assertDoesNotExist()
         assertEquals(id, viewModel.openWorkoutId.value)
 
         scrollTo("Add set")
@@ -124,6 +138,26 @@ class HistoryProfileUiTest : UiTestBase() {
     }
 
     @Test
+    fun anOpenEditorStaysWithItsSetWhenAnEarlierSetDisappears() {
+        val id = finishedWorkout()
+        openTab("History")
+        waitForText("2 sets, 14 reps")
+        compose.onNodeWithText("2 sets, 14 reps").tap()
+        waitForText("6 reps")
+        compose.onNodeWithText("6 reps").tap()
+        compose.onNode(hasSetTextAction() and hasText("6"))
+            .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("17")) }
+        advance()
+
+        runBlocking {
+            val first = requireNotNull(container.workouts.workout(id).first()).sets.first { it.reps == 8 }
+            container.workouts.deleteSet(first.id)
+        }
+        waitForText("1 set, 6 reps")
+        compose.onNode(hasSetTextAction() and hasText("17")).assertExists()
+    }
+
+    @Test
     fun deletingAWorkoutAsksFirst() {
         val id = finishedWorkout()
         openTab("History")
@@ -133,6 +167,7 @@ class HistoryProfileUiTest : UiTestBase() {
 
         compose.onNodeWithContentDescription("Delete workout").tap()
         compose.onNodeWithText("Cancel").tap()
+        compose.onNodeWithText("Delete this workout?").assertDoesNotExist()
         compose.onNodeWithContentDescription("Delete workout").tap()
         compose.onNodeWithText("Delete this workout?").assertExists()
         compose.onNodeWithText("Delete").tap()
@@ -157,6 +192,7 @@ class HistoryProfileUiTest : UiTestBase() {
         finishedWorkout()
         openTab("Profile")
         waitForText("Personal bests")
+        compose.onNodeWithText("Pull-up").assertExists()
         compose.onNodeWithText("2 sets, 14 reps total").assertExists()
         compose.onNodeWithText("8 reps").assertExists()
         compose.onNodeWithText("1 set, 1:01 total").assertExists()
@@ -166,6 +202,8 @@ class HistoryProfileUiTest : UiTestBase() {
     fun profileTogglesSettings() {
         openTab("Profile")
         waitForText("Beep on each rep")
+        compose.onAllNodesWithText("Profile", useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithText("While you train").assertExists()
         compose.onNodeWithText("Beep on each rep").tap()
         compose.onNodeWithText("Read out hold time").tap()
         compose.onNodeWithText("Play and pause media").tap()
@@ -183,6 +221,7 @@ class HistoryProfileUiTest : UiTestBase() {
         container.settings.setOverlay(false)
         openTab("Profile")
         waitForText("Play and pause media")
+        compose.onNodeWithText("Plays while you're in a set, pauses when you stop").assertExists()
         // Without access they show as off, even when the setting is on.
         compose.onNode(hasText("Play and pause media") and isToggleable()).assertIsOff()
 

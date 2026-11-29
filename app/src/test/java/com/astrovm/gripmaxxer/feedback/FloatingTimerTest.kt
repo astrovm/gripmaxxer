@@ -1,11 +1,14 @@
 package com.astrovm.gripmaxxer.feedback
 
+import android.app.Application
 import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.widget.ImageView
 import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -13,24 +16,38 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import java.time.Duration
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowWindowManagerImpl
 import org.robolectric.shadows.ShadowSettings
+import org.robolectric.shadows.ShadowContextImpl
 
 @RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w411dp-h914dp-xhdpi")
 class FloatingTimerTest {
 
-    private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val windows: ShadowWindowManagerImpl = Shadow.extract(context.getSystemService(WindowManager::class.java))
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val manager = context.getSystemService(WindowManager::class.java)
+    private val windows: ShadowWindowManagerImpl = Shadow.extract(manager)
 
     private val log = mutableListOf<String>()
+    private val timers = mutableListOf<FloatingTimer>()
 
     private fun timer() = FloatingTimer(context, onOpen = { log += "open" }, onFinish = { log += "finish" }, onHide = { log += "hide" })
+        .also(timers::add)
+
+    @After
+    fun hideTimers() {
+        timers.forEach(FloatingTimer::hide)
+        windows.views.toList().forEach(manager::removeView)
+    }
 
     private fun shownView() = windows.views.single() as LinearLayout
     private fun face() = shownView().getChildAt(0) as LinearLayout
@@ -43,11 +60,18 @@ class FloatingTimerTest {
     private fun action(description: String) =
         (0 until actions().childCount).map { actions().getChildAt(it) as ImageView }.single { it.contentDescription == description }
 
-    private fun touch(action: Int, x: Float, y: Float) {
+    @Before
+    fun resetPosition() {
+        context.getSharedPreferences("floating_timer", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    private fun touch(action: Int, x: Float, y: Float): Boolean {
         val now = SystemClock.uptimeMillis()
-        MotionEvent.obtain(now, now, action, x, y, 0).also {
+        val it = MotionEvent.obtain(now, now, action, x, y, 0)
+        try {
             it.setLocation(x, y)
-            face().dispatchTouchEvent(it)
+            return face().dispatchTouchEvent(it)
+        } finally {
             it.recycle()
         }
     }
@@ -197,12 +221,81 @@ class FloatingTimerTest {
         ShadowSettings.setCanDrawOverlays(true)
         val timer = timer()
         timer.show()
-        layOut(40)
+        shownView().layout(15, 0, 55, 200)
         drag(screenWidth.toFloat(), 0f)
         val x = params().x
-        layOut(shownView().width + 30)
+        shownView().layout(15, 0, 85, 200)
         assertEquals(x - 30, params().x)
 
+        timer.hide()
+        val next = timer()
+        next.show()
+        val restoredX = params().x
+        layOut(70)
+        // The first measurement has no old width and must not move the saved position.
+        assertEquals(restoredX, params().x)
+        next.hide()
+    }
+
+    @Test
+    fun aMoveAtTheTouchSlopStillOpensTheActions() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val timer = timer()
+        timer.show()
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        assertTrue(touch(MotionEvent.ACTION_DOWN, 100f, 100f))
+        assertTrue(touch(MotionEvent.ACTION_MOVE, 100f, 100f + slop))
+        assertTrue(touch(MotionEvent.ACTION_UP, 100f, 100f + slop))
+        assertTrue(timer.isExpanded)
+        timer.hide()
+    }
+
+    @Test
+    fun theWindowMovesDuringTheDragAndDuringTheSnap() {
+        val positions = mutableListOf<Pair<Int, Int>>()
+        val recording = object : WindowManager by manager {
+            override fun updateViewLayout(view: View, params: ViewGroup.LayoutParams) {
+                val position = params as WindowManager.LayoutParams
+                positions += position.x to position.y
+                manager.updateViewLayout(view, params)
+            }
+        }
+        val services = Shadow.extract<ShadowContextImpl>(context.baseContext)
+        services.setSystemService(Context.WINDOW_SERVICE, recording)
+        ShadowSettings.setCanDrawOverlays(true)
+        val timer = timer()
+        try {
+            timer.show()
+            layOut(40)
+            val startY = params().y
+            touch(MotionEvent.ACTION_DOWN, 100f, 100f)
+            touch(MotionEvent.ACTION_MOVE, 100f + screenWidth, 220f)
+            assertEquals((margin + screenWidth) to (startY + 120), positions.single())
+            touch(MotionEvent.ACTION_UP, 100f + screenWidth, 220f)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+            assertEquals((screenWidth - 40 - margin) to (startY + 120), positions.last())
+            val updates = positions.size
+            layOut(70)
+            assertEquals(updates + 1, positions.size)
+            assertEquals((screenWidth - 70 - margin) to (startY + 120), positions.last())
+        } finally {
+            timer.hide()
+            services.setSystemService(Context.WINDOW_SERVICE, manager)
+        }
+    }
+
+    @Test
+    fun theExactMidpointSnapsLeftAndOnePixelMoreSnapsRight() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val timer = timer()
+        timer.show()
+        layOut(40)
+        drag((screenWidth / 2 - 20 - margin).toFloat(), 0f)
+        assertEquals(margin, params().x)
+        drag((screenWidth / 2 - 19 - margin).toFloat(), 0f)
+        assertEquals(screenWidth - 40 - margin, params().x)
+        drag(0f, 10_000f)
+        assertEquals(context.resources.displayMetrics.heightPixels - 200, params().y)
         timer.hide()
     }
 }

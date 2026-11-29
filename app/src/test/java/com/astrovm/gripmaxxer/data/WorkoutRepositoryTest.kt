@@ -40,6 +40,7 @@ class WorkoutRepositoryTest {
         val id = repo.start(Exercise.PULL_UP)
         assertEquals(id, repo.start(Exercise.DIP))
         val active = repo.active.first()!!
+        assertEquals(now, active.startedAtMs)
         assertEquals(Exercise.PULL_UP, active.exercise)
         assertNull(active.durationMs)
     }
@@ -133,12 +134,14 @@ class WorkoutRepositoryTest {
     fun statsKeepBestsAndLastTimePerExercise() {
         fun set(exercise: Exercise, reps: Int, ms: Long) = WorkoutSet(0, exercise, reps, ms, 0, true)
         val workouts = listOf(
-            Workout(1, 0, 1, Exercise.DIP, listOf(set(Exercise.DEAD_HANG, 0, 30_000), set(Exercise.DIP, 8, 20_000))),
+            Workout(1, 0, 1, Exercise.DIP, listOf(set(Exercise.DEAD_HANG, 0, 10_000), set(Exercise.DEAD_HANG, 0, 30_000), set(Exercise.DIP, 8, 20_000))),
             Workout(2, 0, 1, Exercise.DIP, listOf(set(Exercise.DIP, 12, 25_000), set(Exercise.DEAD_HANG, 0, 50_000))),
         )
         // Newest first: workout 1 is the last time.
         val (hang, dip) = statsFor(workouts)
-        assertEquals(ExerciseStats(Exercise.DEAD_HANG, 2, 0, 0, 50_000, 80_000, 0, 30_000), hang)
+        assertEquals(ExerciseStats(Exercise.DEAD_HANG, 3, 0, 0, 50_000, 90_000, 0, 30_000), hang)
+        assertEquals(50_000L, hang.bestHoldMs)
+        assertEquals(30_000L, hang.lastHoldMs)
         assertEquals(ExerciseStats(Exercise.DIP, 2, 12, 20, 25_000, 45_000, 8, 20_000), dip)
     }
 
