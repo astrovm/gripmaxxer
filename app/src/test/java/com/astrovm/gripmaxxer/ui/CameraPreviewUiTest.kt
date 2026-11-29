@@ -38,19 +38,26 @@ class CameraPreviewUiTest : UiTestBase() {
             Joint.RIGHT_SHOULDER to Point(33f, 20f),
         ))
         val preview = mutableStateOf(CameraFrame(pose, 0L, 48, 64, image))
+        val tag = mutableStateOf("preview")
         compose.setContent {
             Box(Modifier.size(120.dp, 160.dp)) {
-                CameraPreview(preview.value, bone, Modifier.testTag("preview"))
+                CameraPreview(preview.value, bone, Modifier.testTag(tag.value))
             }
         }
-        val node = compose.onNodeWithTag("preview")
-        val pixels = node.captureToImage().toPixelMap()
+        val original = compose.onNodeWithTag("preview")
+        val pixels = original.captureToImage().toPixelMap()
         fun colorAt(x: Float, y: Float) = pixels[(x * pixels.width).toInt(), (y * pixels.height).toInt()]
         assertEquals(violet, colorAt(0.2f, 0.7f))
         assertEquals(teal, colorAt(0.8f, 0.7f))
         assertEquals(Color.White, colorAt(0.75f, 0.3125f))
         assertEquals(Color.White, colorAt(0.3125f, 0.3125f))
         assertEquals(bone, colorAt(0.6f, 0.3125f))
+
+        // A modifier change must reach the preview even if the frame and pose did not change.
+        compose.runOnUiThread { tag.value = "updated preview" }
+        val node = compose.onNodeWithTag("updated preview")
+        node.assertExists()
+        original.assertDoesNotExist()
 
         compose.runOnUiThread { preview.value = CameraFrame(null, 0L, 48, 64, image) }
         advance()
