@@ -27,7 +27,6 @@ import com.astrovm.gripmaxxer.tracking.Exercise
 import io.mockk.every
 import io.mockk.spyk
 import io.mockk.verify
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -239,22 +238,17 @@ class HistoryProfileUiTest : UiTestBase() {
     @Test
     fun confirmingDeleteClosesTheDialogWhileTheDeleteIsPending() {
         val id = finishedWorkout()
-        val pending = Job()
-        launch { model -> spyk(model).also { fake -> every { fake.deleteWorkout(id) } returns pending } }
-        try {
-            waitForText("History")
-            compose.onNodeWithText("History").tap()
-            waitForText("2 sets, 14 reps")
-            compose.onNodeWithText("2 sets, 14 reps").tap()
-            waitForText("Took 2:05")
-            compose.onNodeWithContentDescription("Delete workout").tap()
-            compose.onNodeWithText("Delete").tap()
-            compose.onNodeWithText("Delete this workout?").assertDoesNotExist()
-            compose.onNodeWithText("Took 2:05").assertExists()
-            verify(exactly = 1) { viewModel.deleteWorkout(id) }
-        } finally {
-            pending.cancel()
-        }
+        launch { model -> spyk(model).also { fake -> every { fake.deleteWorkout(id) } returns Unit } }
+        waitForText("History")
+        compose.onNodeWithText("History").tap()
+        waitForText("2 sets, 14 reps")
+        compose.onNodeWithText("2 sets, 14 reps").tap()
+        waitForText("Took 2:05")
+        compose.onNodeWithContentDescription("Delete workout").tap()
+        compose.onNodeWithText("Delete").tap()
+        compose.onNodeWithText("Delete this workout?").assertDoesNotExist()
+        compose.onNodeWithText("Took 2:05").assertExists()
+        verify(exactly = 1) { viewModel.deleteWorkout(id) }
     }
 
     @Test

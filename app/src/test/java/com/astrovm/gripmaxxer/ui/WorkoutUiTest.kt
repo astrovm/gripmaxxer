@@ -24,7 +24,6 @@ import com.astrovm.gripmaxxer.tracking.Poses
 import io.mockk.every
 import io.mockk.spyk
 import io.mockk.verify
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -355,20 +354,15 @@ class WorkoutUiTest : UiTestBase() {
 
     @Test
     fun confirmingDiscardClosesTheDialogWhileTheSaveIsPending() {
-        val pending = Job()
-        launch { model -> spyk(model).also { fake -> every { fake.finishWorkout() } returns pending } }
-        try {
-            waitForText("Start Dead hang")
-            compose.onNodeWithText("Start Dead hang").tap()
-            waitForText("Finish")
-            compose.onNodeWithText("Finish").tap()
-            compose.onNodeWithText("Discard").tap()
-            compose.onNodeWithText("Discard").assertDoesNotExist()
-            compose.onNodeWithText("Finish").assertExists()
-            verify(exactly = 1) { viewModel.finishWorkout() }
-        } finally {
-            pending.cancel()
-        }
+        launch { model -> spyk(model).also { fake -> every { fake.finishWorkout() } returns Unit } }
+        waitForText("Start Dead hang")
+        compose.onNodeWithText("Start Dead hang").tap()
+        waitForText("Finish")
+        compose.onNodeWithText("Finish").tap()
+        compose.onNodeWithText("Discard").tap()
+        compose.onNodeWithText("Discard").assertDoesNotExist()
+        compose.onNodeWithText("Finish").assertExists()
+        verify(exactly = 1) { viewModel.finishWorkout() }
     }
 
     @Test
