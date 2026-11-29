@@ -52,12 +52,12 @@ class CameraPreviewUiTest : UiTestBase() {
         assertEquals(Color.White, colorAt(0.3125f, 0.3125f))
         assertEquals(bone, colorAt(0.6f, 0.3125f))
 
-        compose.runOnUiThread { preview.value = preview.value.copy(pose = null) }
+        compose.runOnUiThread { preview.value = CameraFrame(null, 0L, 48, 64, image) }
         advance()
         val unobstructed = node.captureToImage().toPixelMap()
         assertEquals(teal, unobstructed[(0.6f * unobstructed.width).toInt(), (0.3125f * unobstructed.height).toInt()])
 
-        compose.runOnUiThread { preview.value = preview.value.copy(image = null) }
+        compose.runOnUiThread { preview.value = CameraFrame(null, 0L, 48, 64, null) }
         advance()
         node.assertDoesNotExist()
     }
