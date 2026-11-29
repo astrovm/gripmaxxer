@@ -2,8 +2,12 @@ package com.astrovm.gripmaxxer.feedback
 
 import android.app.Application
 import android.content.Context
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Layout
+import android.util.TypedValue
 import android.view.View
 import android.widget.ImageView
 import android.view.MotionEvent
@@ -15,6 +19,7 @@ import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -23,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowWindowManagerImpl
@@ -94,11 +100,11 @@ class FloatingTimerTest {
     /** Lays the timer out at [width] pixels, like the window manager would. */
     private fun layOut(width: Int) = shownView().layout(0, 0, width, 200)
 
-    private fun measureAndLayOut() {
+    private fun measureAndLayOut(maxWidth: Int = screenWidth) {
         val view = shownView()
         val bounds = context.resources.displayMetrics
         view.measure(
-            View.MeasureSpec.makeMeasureSpec(bounds.widthPixels, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(bounds.heightPixels, View.MeasureSpec.AT_MOST),
         )
         view.layout(0, 0, view.measuredWidth, view.measuredHeight)
@@ -134,8 +140,39 @@ class FloatingTimerTest {
         }
     }
 
-    private val margin get() = (12 * context.resources.displayMetrics.density).toInt()
+    private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
+    private val margin get() = dp(12)
     private val screenWidth get() = context.resources.displayMetrics.widthPixels
+    private val screenHeight get() = context.resources.displayMetrics.heightPixels
+
+    private fun dragTo(x: Int, dy: Float = 0f) = drag((x - params().x).toFloat(), dy)
+
+    private fun assertMidpointSnap(expectedWidth: Int): Int {
+        val split = screenWidth / 2 - expectedWidth / 2
+        dragTo(split)
+        assertEquals("The exact midpoint snaps left", margin, params().x)
+        dragTo(split + 1)
+        val right = screenWidth - expectedWidth - margin
+        assertEquals("One pixel past the midpoint snaps right", right, params().x)
+        return right
+    }
+
+    private fun expectedText(
+        value: String,
+        sizeSp: Float,
+        width: Int,
+        bold: Boolean = false,
+        singleLine: Boolean = false,
+    ) = TextView(context).apply {
+        text = value
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        if (bold) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        if (singleLine) maxLines = 1
+        measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+    }
 
     @Test
     fun staysHiddenWithoutPermission() {
@@ -339,28 +376,95 @@ class FloatingTimerTest {
     }
 
     @Test
-    fun theExpandedTimerUsesTheWidthOfItsStackedRowsToSnap() = withMovementWindow {
+    fun theExpandedTimerSnapsUsingTheActionSizesMarginsAndWindowPadding() = withMovementWindow {
         val timer = timer()
         timer.show()
-        timer.update("Rest between sets", "1:23", null)
+        timer.update("A", "0", null)
         tap()
         measureAndLayOut()
 
-        val window = shownView()
         val face = face()
-        val actions = actions()
         val label = face.getChildAt(0)
         val value = face.getChildAt(1)
-        // Use the measured child widths, independently of how the parent combined them.
-        val expectedWidth = maxOf(maxOf(label.measuredWidth, value.measuredWidth), actions.measuredWidth) +
-            window.paddingLeft + window.paddingRight
-        drag((screenWidth / 2 - expectedWidth / 2 - params().x).toFloat(), 0f)
-        assertEquals(margin, params().x)
+        val actions = actions()
+        val expectedWidth = 3 * (dp(40) + 2 * dp(2)) + 2 * dp(16)
+        val right = assertMidpointSnap(expectedWidth)
         assertTrue(label.bottom <= value.top)
         assertTrue(face.bottom <= actions.top)
+        assertEquals((shownView().width - face.width) / 2, face.left)
+        dragTo(screenWidth, 10_000f)
+        val bottom = screenHeight - (dp(6) + face.height + dp(6) + dp(40) + dp(8))
+        assertEquals(bottom, params().y)
         timer.hide()
         timer().show()
-        assertEquals(margin, params().x)
+        assertEquals(right, params().x)
+        assertEquals(bottom, params().y)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theLabelAndValueTextSizesEachChangeTheMidpointSnap() = withMovementWindow {
+        val timer = timer()
+        timer.show()
+        val cases = listOf("Rest between longer sets" to "0", "Rest" to "0:12:34")
+        for ((label, value) in cases) {
+            timer.update(label, value, null)
+            measureAndLayOut()
+            val width = screenWidth - 2 * dp(16)
+            val labelWidth = expectedText(label, 12f, width, singleLine = true).measuredWidth
+            val valueWidth = expectedText(value, 28f, width, bold = true).measuredWidth
+            assertTrue(maxOf(labelWidth, valueWidth) + 2 * dp(16) > dp(88))
+            val right = assertMidpointSnap(maxOf(labelWidth, valueWidth) + 2 * dp(16))
+            timer.hide()
+            timer.show()
+            assertEquals(right, params().x)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aLongLabelStaysOnOneLineAndBothRowsStayCentered() = withMovementWindow {
+        val timer = timer()
+        timer.show()
+        val label = "Rest between longer sets before starting another set"
+        timer.update(label, "0", null)
+        measureAndLayOut(dp(100))
+        val rows = face()
+        val labelView = rows.getChildAt(0) as TextView
+        val valueView = rows.getChildAt(1) as TextView
+        val innerWidth = dp(100) - 2 * dp(16)
+        val labelHeight = expectedText(label, 12f, innerWidth, singleLine = true).measuredHeight
+        val valueHeight = expectedText("0", 28f, innerWidth, bold = true).measuredHeight
+        assertEquals(Layout.Alignment.ALIGN_CENTER, labelView.layout.alignment)
+        assertEquals(Layout.Alignment.ALIGN_CENTER, valueView.layout.alignment)
+        assertEquals((rows.width - valueView.width) / 2, valueView.left)
+        assertTrue(valueView.typeface.isBold)
+        drag(0f, 10_000f)
+        assertEquals(screenHeight - dp(6) - labelHeight - valueHeight - dp(8), params().y)
+    }
+
+    @Test
+    fun theExpandedActionIconsAreInsetAndCentered() = withMovementWindow {
+        val timer = timer()
+        timer.show()
+        timer.update("A", "0", null)
+        tap()
+        measureAndLayOut()
+
+        assertNotNull(shownView().background)
+        val buttons = actions()
+        val first = action("Open Gripmaxxer")
+        assertNotNull(first.background)
+        val icon = requireNotNull(first.drawable)
+        val rendered = RectF(icon.bounds)
+        first.imageMatrix.mapRect(rendered)
+        rendered.offset(first.paddingLeft.toFloat(), first.paddingTop.toFloat())
+        assertEquals(RectF(dp(8).toFloat(), dp(8).toFloat(), dp(32).toFloat(), dp(32).toFloat()), rendered)
+
+        // Give the measured row extra space, as when it is placed in a larger layout.
+        buttons.layout(0, 0, buttons.measuredWidth + dp(18), buttons.measuredHeight + dp(12))
+        assertEquals(dp(2) + dp(9), first.left)
+        assertEquals(dp(6) + dp(6), first.top)
     }
 
     @Test

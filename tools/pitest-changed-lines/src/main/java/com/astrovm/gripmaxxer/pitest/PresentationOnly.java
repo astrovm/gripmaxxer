@@ -16,10 +16,7 @@ final class PresentationOnly {
     private static final String MARKER = "Lcom/astrovm/gripmaxxer/ui/theme/PresentationOnly;";
     private static final String TIMER = "com/astrovm/gripmaxxer/feedback/FloatingTimer";
 
-    private static final Set<String> TEXT_STYLE = Set.of("setTextColor", "setTextSize", "setGravity", "setMaxLines", "setTypeface");
-    private static final Set<String> LAYOUT_STYLE = Set.of("setGravity", "setPadding", "setBackground");
     private static final Set<String> DRAWABLE_STYLE = Set.of("setColor", "setStroke", "setCornerRadius", "setShape");
-    private static final Set<String> ACTION_STYLE = Set.of("setImageResource", "setLayoutParams", "setPadding", "setBackground");
 
     static boolean at(String owner, MethodNode method, MutationDetails mutation) {
         if (marked(method)) return true;
@@ -78,15 +75,10 @@ final class PresentationOnly {
     }
 
     private static boolean timerStyle(String method, String owner, String name) {
-        // The timer's native view tree uses these setters only for drawing and spacing.
-        // Orientation and minimum width affect the measured snap point, so they stay in scope.
-        return (method.equals("<init>") && owner.equals("android/widget/TextView") && TEXT_STYLE.contains(name))
-            || ((method.equals("<init>") || method.equals("createFace"))
-                && owner.equals("android/widget/LinearLayout") && LAYOUT_STYLE.contains(name))
+        // The timer snaps using its measured bounds. Do not filter view setters that can change
+        // measurement or placement, including setters that assign a drawable with intrinsic size.
+        return (method.equals("<init>") && owner.equals("android/widget/TextView") && name.equals("setTextColor"))
             || ((method.equals("<init>") || method.equals("action") || method.equals("update"))
-                && owner.equals("android/graphics/drawable/GradientDrawable") && DRAWABLE_STYLE.contains(name))
-            || (method.equals("action") && owner.equals("android/widget/ImageView") && ACTION_STYLE.contains(name))
-            || (method.equals("action") && owner.equals("android/widget/LinearLayout$LayoutParams")
-                && (name.equals("setMarginStart") || name.equals("setMarginEnd")));
+                && owner.equals("android/graphics/drawable/GradientDrawable") && DRAWABLE_STYLE.contains(name));
     }
 }

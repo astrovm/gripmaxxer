@@ -22,7 +22,8 @@ public class PresentationOnlyTest {
         String timer = "com/astrovm/gripmaxxer/feedback/FloatingTimer";
         MethodNode method = new MethodNode();
         method.name = "action";
-        assertTrue(PresentationOnly.callIsVisual(timer, method, call("android/widget/ImageView", "setImageResource", "(I)V")));
+        assertTrue(PresentationOnly.callIsVisual(timer, method, call("android/graphics/drawable/GradientDrawable", "setColor", "(I)V")));
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call("android/widget/ImageView", "setImageResource", "(I)V")));
         assertFalse(PresentationOnly.callIsVisual(timer, method, call("android/widget/ImageView", "setOnClickListener", "(Ljava/lang/Object;)V")));
         method.name = "relayout";
         assertFalse(PresentationOnly.callIsVisual(timer, method, call("android/view/WindowManager", "updateViewLayout", "(Ljava/lang/Object;)V")));
@@ -36,8 +37,15 @@ public class PresentationOnlyTest {
         method.name = "<init>";
         assertFalse(PresentationOnly.callIsVisual(timer, method, call(layout, "setMinimumWidth", "(I)V")));
         assertFalse(PresentationOnly.callIsVisual(timer, method, call(layout, "setOrientation", "(I)V")));
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call(layout, "setPadding", "(IIII)V")));
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call("android/widget/TextView", "setTextSize", "(IF)V")));
+        assertTrue(PresentationOnly.callIsVisual(timer, method, call("android/widget/TextView", "setTextColor", "(I)V")));
         method.name = "createFace";
         assertFalse(PresentationOnly.callIsVisual(timer, method, call(layout, "setOrientation", "(I)V")));
+        method.name = "action";
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call("android/widget/ImageView", "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V")));
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call("android/widget/LinearLayout$LayoutParams", "setMarginStart", "(I)V")));
+        assertFalse(PresentationOnly.callIsVisual(timer, method, call("android/widget/LinearLayout$LayoutParams", "setMarginEnd", "(I)V")));
     }
 
     @Test
