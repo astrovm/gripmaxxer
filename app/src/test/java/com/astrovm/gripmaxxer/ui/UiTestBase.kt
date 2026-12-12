@@ -138,8 +138,13 @@ abstract class UiTestBase {
                 check()
             }
         } catch (e: Throwable) {
-            // Printing a screen that never settled would wait for it once more.
-            val screen = if (e is AppNotIdleException) "The screen did not settle." else compose.onRoot().printToString()
+            // Printing a screen that never settled would wait for it once more, and a screen that
+            // can't be printed must not hide the first failure.
+            val screen = if (e is AppNotIdleException) {
+                "The screen did not settle."
+            } else {
+                runCatching { compose.onRoot().printToString() }.getOrElse { "The screen could not be printed: $it" }
+            }
             throw AssertionError("live=${container.controller.live.value}\n$screen", e)
         }
     }

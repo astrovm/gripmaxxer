@@ -281,6 +281,12 @@ class Refused(unittest.TestCase):
         self.assertIn("Received status code 429 from server", self.printed.getvalue())
         self.assertIn("Try 2 of 4 starts in", self.printed.getvalue())
 
+    def test_the_waits_differ_between_jobs(self):
+        with mock.patch("mutants.random.randrange", return_value=29) as spread:
+            _, status, _, waits = self.run_main(2, self.REFUSAL)
+        self.assertEqual((status, waits), (0, [59, 89]))
+        spread.assert_called_with(30)
+
     def test_a_server_error_starts_again_too(self):
         _, status, runs, waits = self.run_main(1, "> Received status code 503 from server: Service Unavailable\n")
         self.assertEqual((status, runs, len(waits)), (0, 2, 1))

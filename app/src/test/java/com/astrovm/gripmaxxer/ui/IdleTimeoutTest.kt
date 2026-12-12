@@ -14,6 +14,7 @@ import org.junit.runners.model.Statement
 class IdleTimeoutTest : UiTestBase() {
 
     private var waitedSeconds = Double.NaN
+    private var screenThrew = false
 
     /**
      * Around the Compose rule, which fails a test whose screen threw, as it must. So the test
@@ -27,7 +28,9 @@ class IdleTimeoutTest : UiTestBase() {
                     test.evaluate()
                 } catch (e: IllegalStateException) {
                     assertEquals("broken screen", e.message)
+                    screenThrew = true
                 }
+                assertTrue("The broken screen never threw", screenThrew)
                 // Without the idle timeout the wait takes Espresso's 60 seconds.
                 assertTrue("The wait took $waitedSeconds seconds", waitedSeconds < 20)
             }
@@ -42,7 +45,10 @@ class IdleTimeoutTest : UiTestBase() {
         // Short only from here, so a slow start of the app can't run into it.
         idleTimeout.set(seconds = 2)
         val begin = System.nanoTime()
-        assertThrows(Throwable::class.java) { compose.onNodeWithText("History").tap() }
+        val failure = assertThrows(Throwable::class.java) { compose.onNodeWithText("History").tap() }
         waitedSeconds = (System.nanoTime() - begin) / 1_000_000_000.0
+        // Today the tap only fails as "not idle" and the rule above gets the screen's exception.
+        // A tap that fails with it at once is as good.
+        if (generateSequence(failure) { it.cause }.any { it is IllegalStateException && it.message == "broken screen" }) screenThrew = true
     }
 }
