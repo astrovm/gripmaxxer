@@ -43,6 +43,12 @@ import org.robolectric.annotation.Config
 @Config(application = GripApp::class, qualifiers = "w411dp-h914dp-xxhdpi")
 abstract class UiTestBase {
 
+    /** How long a wait for the screen to settle may take. A function, as the rule below reads it while this class is built. */
+    protected open fun idleSeconds() = 10L
+
+    @get:Rule
+    val idleTimeout = IdleTimeout(idleSeconds())
+
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
