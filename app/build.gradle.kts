@@ -113,7 +113,7 @@ kover {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     testImplementation(composeBom)
 
@@ -149,7 +149,7 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     // The Compose tests already run on it. Named here for its idle timeout, see IdleTimeout in the tests.
     testImplementation("androidx.test.espresso:espresso-core:3.7.0")
-    testImplementation("io.mockk:mockk:1.14.12")
+    testImplementation("io.mockk:mockk:1.14.13")
     pitest(project(":pitest-changed-lines"))
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
