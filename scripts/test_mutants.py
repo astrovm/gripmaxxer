@@ -244,8 +244,9 @@ class Refused(unittest.TestCase):
     )
     REPORT = "<mutations><mutation status='KILLED'><sourceFile>A.kt</sourceFile><lineNumber>4</lineNumber><description>e</description></mutation></mutations>"
 
-    def run_main(self, failures, message):
-        """main() with a Gradle that fails [failures] times with [message], then writes PIT's report."""
+    def run_main(self, failures, message, then=None):
+        """main() with a Gradle that fails [failures] times with [message], then writes PIT's report,
+        or fails with [then] when that is given."""
         root = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
         saved = (mutants.LINES, mutants.REPORT)
@@ -253,10 +254,11 @@ class Refused(unittest.TestCase):
         self.addCleanup(lambda: setattr(mutants, "LINES", saved[0]) or setattr(mutants, "REPORT", saved[1]))
         (root / "message").write_text(message)
         fake = root / "gradle.sh"
+        (root / "then").write_text(then or "")
         fake.write_text(
             f'echo run >> {root}/runs\n'
             f'if [ "$(wc -l < {root}/runs)" -le {failures} ]; then cat {root}/message >&2; exit 1; fi\n'
-            f'mkdir -p {mutants.REPORT.parent}\ncat > {mutants.REPORT} <<EOF\n{self.REPORT}\nEOF\n'
+            + (f'cat {root}/then >&2; exit 1\n' if then else f'mkdir -p {mutants.REPORT.parent}\ncat > {mutants.REPORT} <<EOF\n{self.REPORT}\nEOF\n')
         )
         self.printed = io.StringIO()
         with contextlib.redirect_stdout(self.printed), mock.patch("mutants.time.sleep") as sleep:
@@ -289,7 +291,14 @@ class Refused(unittest.TestCase):
         self.assertEqual(status.returncode, 1)
         self.assertEqual(runs, 4)
         self.assertEqual(len(waits), 3)
+        for wait, shortest in zip(waits, (30, 60, 120)):
+            self.assertTrue(shortest <= wait < shortest + 30, waits)
         self.assertFalse((root / "out").exists())
+
+    def test_another_failure_after_a_refusal_is_not_tried_again(self):
+        _, status, runs, waits = self.run_main(1, self.REFUSAL, then="e: file:///app/src/main/java/A.kt:3:5 Unresolved reference 'x'.\n")
+        self.assertIsInstance(status, subprocess.CalledProcessError)
+        self.assertEqual((runs, len(waits)), (2, 1))
 
     def test_any_other_failure_is_not_tried_again(self):
         for message in (

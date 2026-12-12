@@ -19,8 +19,11 @@ class IdleTimeout(private val seconds: Long) : ExternalResource() {
 
     override fun before() {
         saved = IdlingPolicies.getMasterIdlingPolicy()
-        IdlingPolicies.setMasterPolicyTimeout(seconds, TimeUnit.SECONDS)
+        set(seconds)
     }
+
+    /** Another timeout for the rest of the test. */
+    fun set(seconds: Long) = IdlingPolicies.setMasterPolicyTimeout(seconds, TimeUnit.SECONDS)
 
     override fun after() {
         saved?.let { IdlingPolicies.setMasterPolicyTimeout(it.idleTimeout, it.idleTimeoutUnit) }

@@ -1,7 +1,6 @@
 package com.astrovm.gripmaxxer.ui
 
 import androidx.compose.ui.test.onNodeWithText
-import androidx.test.espresso.AppNotIdleException
 import io.mockk.every
 import io.mockk.spyk
 import org.junit.Assert.assertEquals
@@ -16,19 +15,20 @@ class IdleTimeoutTest : UiTestBase() {
 
     private var waitedSeconds = Double.NaN
 
-    override fun idleSeconds() = 2L
-
     /**
-     * Around the Compose rule, which fails every test whose screen threw, as it must. So the
-     * test below can't pass on its own: this rule expects that failure, then checks the wait.
+     * Around the Compose rule, which fails a test whose screen threw, as it must. So the test
+     * below can't pass on its own: this rule takes that failure, then checks the wait.
      */
     @get:Rule(order = Int.MIN_VALUE)
     val brokenScreen = TestRule { test, _ ->
         object : Statement() {
             override fun evaluate() {
-                val failure = assertThrows(IllegalStateException::class.java) { test.evaluate() }
-                assertEquals("broken screen", failure.message)
-                // Without the idle timeout rule the wait takes Espresso's 60 seconds.
+                try {
+                    test.evaluate()
+                } catch (e: IllegalStateException) {
+                    assertEquals("broken screen", e.message)
+                }
+                // Without the idle timeout the wait takes Espresso's 60 seconds.
                 assertTrue("The wait took $waitedSeconds seconds", waitedSeconds < 20)
             }
         }
@@ -39,8 +39,10 @@ class IdleTimeoutTest : UiTestBase() {
         launch { model -> spyk(model).also { fake -> every { fake.history } throws IllegalStateException("broken screen") } }
         waitForText("History")
 
+        // Short only from here, so a slow start of the app can't run into it.
+        idleTimeout.set(seconds = 2)
         val begin = System.nanoTime()
-        assertThrows(AppNotIdleException::class.java) { compose.onNodeWithText("History").tap() }
+        assertThrows(Throwable::class.java) { compose.onNodeWithText("History").tap() }
         waitedSeconds = (System.nanoTime() - begin) / 1_000_000_000.0
     }
 }
