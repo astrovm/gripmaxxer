@@ -1,5 +1,6 @@
 import contextlib
 import io
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -203,7 +204,8 @@ class Run(unittest.TestCase):
             f'cp "${{2#-PmutateLines=}}" {root}/lines-seen\n'
             + (f'mkdir -p {mutants.REPORT.parent}\ncat > {mutants.REPORT} <<EOF\n{report}\nEOF\n' if report else "")
         )
-        with contextlib.redirect_stdout(io.StringIO()):
+        self.printed = io.StringIO()
+        with contextlib.redirect_stdout(self.printed):
             status = mutants.main([*argv, "--gradle", f"sh {fake}", "--out", str(root / "out")])
         return root, status
 
@@ -229,8 +231,36 @@ class Run(unittest.TestCase):
         saved = (mutants.LINES, mutants.REPORT)
         mutants.LINES, mutants.REPORT = root / "lines.txt", root / "mutations.xml"
         self.addCleanup(lambda: setattr(mutants, "LINES", saved[0]) or setattr(mutants, "REPORT", saved[1]))
-        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch("mutants.time.sleep") as sleep, self.assertRaises(subprocess.CalledProcessError):
             mutants.main(["part", "0", "64", "--gradle", "false"])
+        sleep.assert_not_called()
+
+    def test_the_script_runs_from_the_command_line(self):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed), mock.patch("sys.argv", ["mutants.py", "part", "--help"]), self.assertRaises(SystemExit) as exit:
+            runpy.run_path(mutants.__file__, run_name="__main__")
+        self.assertEqual(exit.exception.code, 0)
+        self.assertIn("how many parts", printed.getvalue())
+
+    def test_a_branch_that_changed_no_kotlin_runs_nothing(self):
+        printed = io.StringIO()
+        # A Gradle that fails, so the test fails if it runs.
+        with contextlib.redirect_stdout(printed), mock.patch("mutants.changed_lines", return_value=[]) as changed:
+            status = mutants.main(["diff", "HEAD~3", "--gradle", "false"])
+        changed.assert_called_once_with("HEAD~3")
+        self.assertEqual(status, 0)
+        self.assertEqual(printed.getvalue(), "No Kotlin lines changed in the app.\n0 of 0 changes caught by a test.\n")
+
+    def test_a_diff_runs_pit_on_the_changed_lines(self):
+        report = "<mutations><mutation status='KILLED'><sourceFile>A.kt</sourceFile><lineNumber>4</lineNumber><description>e</description></mutation></mutations>"
+        lines = ["com/astrovm/gripmaxxer/A.kt:4", "com/astrovm/gripmaxxer/A.kt:5", "com/astrovm/gripmaxxer/ui/B.kt:1"]
+        with mock.patch("mutants.changed_lines", return_value=lines) as changed:
+            root, status = self.run_main(["diff"], report)
+        changed.assert_called_once_with("origin/main")
+        self.assertEqual(status, 0)
+        self.assertEqual((root / "lines-seen").read_text().splitlines(), lines)
+        self.assertEqual((root / "out/tally.txt").read_text(), "1 of 1\n")
+        self.assertIn("3 changed lines in 2 files.\n", self.printed.getvalue())
 
 
 class Refused(unittest.TestCase):
@@ -241,6 +271,8 @@ class Refused(unittest.TestCase):
         "FAILURE: Build failed with an exception.\n"
         "> Could not GET 'https://repo.maven.apache.org/maven2/org/bouncycastle/bc-jdk18on-bom/1.80.2/bc-jdk18on-bom-1.80.2.pom'.\n"
         "   > Received status code 429 from server: Too Many Requests\n"
+        "> There are 11 more failures with identical causes.\n"
+        "BUILD FAILED in 39s\n"
     )
     REPORT = "<mutations><mutation status='KILLED'><sourceFile>A.kt</sourceFile><lineNumber>4</lineNumber><description>e</description></mutation></mutations>"
 
@@ -279,7 +311,8 @@ class Refused(unittest.TestCase):
         self.assertTrue(30 <= waits[0] < 60, waits)
         self.assertTrue(60 <= waits[1] < 90, waits)
         self.assertIn("Received status code 429 from server", self.printed.getvalue())
-        self.assertIn("Try 2 of 4 starts in", self.printed.getvalue())
+        said = [line for line in self.printed.getvalue().splitlines() if line.startswith("A repository refused")]
+        self.assertEqual([line.split(" starts in ")[0] for line in said], ["A repository refused a download. Try 2 of 4", "A repository refused a download. Try 3 of 4"])
 
     def test_the_waits_differ_between_jobs(self):
         with mock.patch("mutants.random.randrange", return_value=29) as spread:

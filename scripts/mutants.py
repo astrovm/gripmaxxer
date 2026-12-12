@@ -99,7 +99,8 @@ def run_gradle(command):
     """Run Gradle and pass its output through. A run that a repository refused (see REFUSED) starts
     again after a wait, with what it already fetched in Gradle's cache. Any other failure, and a
     refusal on the last try, fail the run."""
-    for attempt in range(1, TRIES + 1):
+    attempt = 1
+    while True:
         refused = False
         with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as process:
             for line in process.stdout:
@@ -113,6 +114,7 @@ def run_gradle(command):
         seconds = 30 * 2 ** (attempt - 1) + random.randrange(30)
         print(f"A repository refused a download. Try {attempt + 1} of {TRIES} starts in {seconds} seconds.", flush=True)
         time.sleep(seconds)
+        attempt += 1
 
 
 def finish(rows, total, out):
