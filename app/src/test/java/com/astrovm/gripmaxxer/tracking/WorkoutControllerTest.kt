@@ -211,6 +211,22 @@ class WorkoutControllerTest {
     }
 
     @Test
+    fun switchingToTheRunningExerciseKeepsTheSetInProgress() = runBlocking {
+        controller.start(Exercise.DEAD_HANG)
+        feed(Poses.deadHang, 5_000)
+        controller.switchExercise(Exercise.DEAD_HANG)
+        // Still the same set: not saved, not reset, and the music keeps playing.
+        assertTrue(controller.live.value.inSet)
+        assertEquals(4_950L, controller.live.value.setDurationMs)
+        assertEquals(listOf("play"), effects.log)
+
+        feed(Poses.deadHang, 5_000)
+        feed(Poses.standing, 1000)
+        assertTrue(controller.finish())
+        assertEquals(9_950L, workouts.history.first().single().sets.single().durationMs)
+    }
+
+    @Test
     fun finishingWaitsForASuspendedExerciseUpdate() = runBlocking {
         val enteredUpdate = CompletableDeferred<Unit>()
         val releaseUpdate = CompletableDeferred<Unit>()
