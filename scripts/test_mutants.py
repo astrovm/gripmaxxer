@@ -1,9 +1,11 @@
 import contextlib
 import io
+import runpy
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import mutants
 
@@ -94,7 +96,8 @@ diff --git a/app/src/main/java/{PACKAGE}/ui/B.kt b/app/src/main/java/{PACKAGE}/u
             source.mkdir(parents=True)
 
             def git(*args):
-                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, check=True, capture_output=True)
+                # Not this machine's commit hooks: one that checks the message refuses "base".
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", *args], cwd=repo, check=True, capture_output=True)
 
             git("init", "-q", "-b", "main")
             (source / "A.kt").write_text("a1\na2\na3\n")
@@ -201,7 +204,8 @@ class Run(unittest.TestCase):
             f'cp "${{2#-PmutateLines=}}" {root}/lines-seen\n'
             + (f'mkdir -p {mutants.REPORT.parent}\ncat > {mutants.REPORT} <<EOF\n{report}\nEOF\n' if report else "")
         )
-        with contextlib.redirect_stdout(io.StringIO()):
+        self.printed = io.StringIO()
+        with contextlib.redirect_stdout(self.printed):
             status = mutants.main([*argv, "--gradle", f"sh {fake}", "--out", str(root / "out")])
         return root, status
 
@@ -227,8 +231,123 @@ class Run(unittest.TestCase):
         saved = (mutants.LINES, mutants.REPORT)
         mutants.LINES, mutants.REPORT = root / "lines.txt", root / "mutations.xml"
         self.addCleanup(lambda: setattr(mutants, "LINES", saved[0]) or setattr(mutants, "REPORT", saved[1]))
-        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch("mutants.time.sleep") as sleep, self.assertRaises(subprocess.CalledProcessError):
             mutants.main(["part", "0", "64", "--gradle", "false"])
+        sleep.assert_not_called()
+
+    def test_the_script_runs_from_the_command_line(self):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed), mock.patch("sys.argv", ["mutants.py", "part", "--help"]), self.assertRaises(SystemExit) as exit:
+            runpy.run_path(mutants.__file__, run_name="__main__")
+        self.assertEqual(exit.exception.code, 0)
+        self.assertIn("how many parts", printed.getvalue())
+
+    def test_a_branch_that_changed_no_kotlin_runs_nothing(self):
+        printed = io.StringIO()
+        # A Gradle that fails, so the test fails if it runs.
+        with contextlib.redirect_stdout(printed), mock.patch("mutants.changed_lines", return_value=[]) as changed:
+            status = mutants.main(["diff", "HEAD~3", "--gradle", "false"])
+        changed.assert_called_once_with("HEAD~3")
+        self.assertEqual(status, 0)
+        self.assertEqual(printed.getvalue(), "No Kotlin lines changed in the app.\n0 of 0 changes caught by a test.\n")
+
+    def test_a_diff_runs_pit_on_the_changed_lines(self):
+        report = "<mutations><mutation status='KILLED'><sourceFile>A.kt</sourceFile><lineNumber>4</lineNumber><description>e</description></mutation></mutations>"
+        lines = ["com/astrovm/gripmaxxer/A.kt:4", "com/astrovm/gripmaxxer/A.kt:5", "com/astrovm/gripmaxxer/ui/B.kt:1"]
+        with mock.patch("mutants.changed_lines", return_value=lines) as changed:
+            root, status = self.run_main(["diff"], report)
+        changed.assert_called_once_with("origin/main")
+        self.assertEqual(status, 0)
+        self.assertEqual((root / "lines-seen").read_text().splitlines(), lines)
+        self.assertEqual((root / "out/tally.txt").read_text(), "1 of 1\n")
+        self.assertIn("3 changed lines in 2 files.\n", self.printed.getvalue())
+
+
+class Refused(unittest.TestCase):
+    """A repository that refuses a download, with a fake Gradle that fails the way the weekly run did."""
+
+    # From the log of part 44 of run 47527968269.
+    REFUSAL = (
+        "FAILURE: Build failed with an exception.\n"
+        "> Could not GET 'https://repo.maven.apache.org/maven2/org/bouncycastle/bc-jdk18on-bom/1.80.2/bc-jdk18on-bom-1.80.2.pom'.\n"
+        "   > Received status code 429 from server: Too Many Requests\n"
+        "> There are 11 more failures with identical causes.\n"
+        "BUILD FAILED in 39s\n"
+    )
+    REPORT = "<mutations><mutation status='KILLED'><sourceFile>A.kt</sourceFile><lineNumber>4</lineNumber><description>e</description></mutation></mutations>"
+
+    def run_main(self, failures, message, then=None):
+        """main() with a Gradle that fails [failures] times with [message], then writes PIT's report,
+        or fails with [then] when that is given."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)]))
+        saved = (mutants.LINES, mutants.REPORT)
+        mutants.LINES, mutants.REPORT = root / "build/lines.txt", root / "build/reports/mutations.xml"
+        self.addCleanup(lambda: setattr(mutants, "LINES", saved[0]) or setattr(mutants, "REPORT", saved[1]))
+        (root / "message").write_text(message)
+        fake = root / "gradle.sh"
+        (root / "then").write_text(then or "")
+        fake.write_text(
+            f'echo run >> {root}/runs\n'
+            f'if [ "$(wc -l < {root}/runs)" -le {failures} ]; then cat {root}/message >&2; exit 1; fi\n'
+            + (f'cat {root}/then >&2; exit 1\n' if then else f'mkdir -p {mutants.REPORT.parent}\ncat > {mutants.REPORT} <<EOF\n{self.REPORT}\nEOF\n')
+        )
+        self.printed = io.StringIO()
+        with contextlib.redirect_stdout(self.printed), mock.patch("mutants.time.sleep") as sleep:
+            try:
+                status = mutants.main(["part", "0", "64", "--gradle", f"sh {fake}", "--out", str(root / "out")])
+            except subprocess.CalledProcessError as error:
+                status = error
+        runs = len((root / "runs").read_text().splitlines())
+        return root, status, runs, [call.args[0] for call in sleep.call_args_list]
+
+    def test_a_refused_run_starts_again_and_reports(self):
+        root, status, runs, waits = self.run_main(2, self.REFUSAL)
+        self.assertEqual(status, 0)
+        self.assertEqual(runs, 3)
+        self.assertEqual((root / "out/tally.txt").read_text(), "1 of 1\n")
+        # Longer each time, and spread so 16 jobs don't come back together.
+        self.assertEqual(len(waits), 2)
+        self.assertTrue(30 <= waits[0] < 60, waits)
+        self.assertTrue(60 <= waits[1] < 90, waits)
+        self.assertIn("Received status code 429 from server", self.printed.getvalue())
+        said = [line for line in self.printed.getvalue().splitlines() if line.startswith("A repository refused")]
+        self.assertEqual([line.split(" starts in ")[0] for line in said], ["A repository refused a download. Try 2 of 4", "A repository refused a download. Try 3 of 4"])
+
+    def test_the_waits_differ_between_jobs(self):
+        with mock.patch("mutants.random.randrange", return_value=29) as spread:
+            _, status, _, waits = self.run_main(2, self.REFUSAL)
+        self.assertEqual((status, waits), (0, [59, 89]))
+        spread.assert_called_with(30)
+
+    def test_a_server_error_starts_again_too(self):
+        _, status, runs, waits = self.run_main(1, "> Received status code 503 from server: Service Unavailable\n")
+        self.assertEqual((status, runs, len(waits)), (0, 2, 1))
+
+    def test_a_repository_that_keeps_refusing_fails_the_run(self):
+        root, status, runs, waits = self.run_main(99, self.REFUSAL)
+        self.assertIsInstance(status, subprocess.CalledProcessError)
+        self.assertEqual(status.returncode, 1)
+        self.assertEqual(runs, 4)
+        self.assertEqual(len(waits), 3)
+        for wait, shortest in zip(waits, (30, 60, 120)):
+            self.assertTrue(shortest <= wait < shortest + 30, waits)
+        self.assertFalse((root / "out").exists())
+
+    def test_another_failure_after_a_refusal_is_not_tried_again(self):
+        _, status, runs, waits = self.run_main(1, self.REFUSAL, then="e: file:///app/src/main/java/A.kt:3:5 Unresolved reference 'x'.\n")
+        self.assertIsInstance(status, subprocess.CalledProcessError)
+        self.assertEqual((runs, len(waits)), (2, 1))
+
+    def test_any_other_failure_is_not_tried_again(self):
+        for message in (
+            "e: file:///app/src/main/java/A.kt:3:5 Unresolved reference 'x'.\n",
+            "> Received status code 404 from server: Not Found\n",
+            "> Received status code 401 from server: Unauthorized\n",
+        ):
+            _, status, runs, waits = self.run_main(99, message)
+            self.assertIsInstance(status, subprocess.CalledProcessError, message)
+            self.assertEqual((runs, waits), (1, []), message)
 
 
 if __name__ == "__main__":

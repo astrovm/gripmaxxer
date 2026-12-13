@@ -43,6 +43,9 @@ class MainActivityTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
 
     @get:Rule
+    val idleTimeout = IdleTimeout(seconds = 10)
+
+    @get:Rule
     val compose = createEmptyComposeRule()
 
     private fun access(scenario: ActivityScenario<MainActivity>): Access {

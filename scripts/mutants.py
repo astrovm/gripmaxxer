@@ -13,10 +13,12 @@ once it got to its tally, whatever lived: only a broken run fails. PIT's full re
 app/build/reports/pitest/debug/.
 """
 import argparse
+import random
 import re
 import shlex
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -24,6 +26,11 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCES = "app/src/main/java/"
 LINES = ROOT / "app/build/mutants/lines.txt"
 REPORT = ROOT / "app/build/reports/pitest/debug/mutations.xml"
+# A repository that refuses a download for now: too many requests, or a server error. The weekly
+# run starts 16 jobs at once. After a dependency update they all fetch the new files, and Maven
+# Central answered HTTP 429. Gradle's own three tries end within seconds, sooner than the limit.
+REFUSED = re.compile(r"Received status code (429|5\d\d) from server")
+TRIES = 4
 
 
 def changed_lines(base, root=ROOT):
@@ -84,8 +91,30 @@ def mutate(lines, gradle):
     LINES.parent.mkdir(parents=True, exist_ok=True)
     LINES.write_text("\n".join(lines) + "\n")
     REPORT.unlink(missing_ok=True)
-    subprocess.run([*shlex.split(gradle), ":app:pitestDebug", f"-PmutateLines={LINES}", "-PmutateVerbose=true"], cwd=ROOT, check=True)
+    run_gradle([*shlex.split(gradle), ":app:pitestDebug", f"-PmutateLines={LINES}", "-PmutateVerbose=true"])
     return lived(REPORT)
+
+
+def run_gradle(command):
+    """Run Gradle and pass its output through. A run that a repository refused (see REFUSED) starts
+    again after a wait, with what it already fetched in Gradle's cache. Any other failure, and a
+    refusal on the last try, fail the run."""
+    attempt = 1
+    while True:
+        refused = False
+        with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as process:
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                refused = refused or bool(REFUSED.search(line))
+        if process.returncode == 0:
+            return
+        if not refused or attempt == TRIES:
+            raise subprocess.CalledProcessError(process.returncode, command)
+        # Longer each time, and not the same for every job, so the jobs don't all come back at once.
+        seconds = 30 * 2 ** (attempt - 1) + random.randrange(30)
+        print(f"A repository refused a download. Try {attempt + 1} of {TRIES} starts in {seconds} seconds.", flush=True)
+        time.sleep(seconds)
+        attempt += 1
 
 
 def finish(rows, total, out):

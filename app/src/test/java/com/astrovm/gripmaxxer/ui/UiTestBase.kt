@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.AppNotIdleException
 import com.astrovm.gripmaxxer.GripApp
 import com.astrovm.gripmaxxer.container
 import org.junit.Before
@@ -42,6 +43,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = GripApp::class, qualifiers = "w411dp-h914dp-xxhdpi")
 abstract class UiTestBase {
+
+    @get:Rule
+    val idleTimeout = IdleTimeout(seconds = 10)
 
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -134,7 +138,14 @@ abstract class UiTestBase {
                 check()
             }
         } catch (e: Throwable) {
-            throw AssertionError("live=${container.controller.live.value}\n" + compose.onRoot().printToString(), e)
+            // Printing a screen that never settled would wait for it once more, and a screen that
+            // can't be printed must not hide the first failure.
+            val screen = if (e is AppNotIdleException) {
+                "The screen did not settle."
+            } else {
+                runCatching { compose.onRoot().printToString() }.getOrElse { "The screen could not be printed: $it" }
+            }
+            throw AssertionError("live=${container.controller.live.value}\n$screen", e)
         }
     }
 
