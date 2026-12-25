@@ -24,7 +24,7 @@ on:
       - scripts/test_mutants*.py
       - .github/workflows/mutants.yml
   schedule:
-    - cron: "0 5 * * 6"
+    - cron: "47 7 * * 6"
   workflow_dispatch:
     inputs:
       quarter:
@@ -123,6 +123,9 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # One part saves the cache for all: 16 copies push other caches out of the repository's 10 GB.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || strategy.job-index != 0 }}
       # Lived changes are findings for the issue; only a run that never got to its tally fails.
       - name: Mutation testing
         run: python3 scripts/mutants.py part "${{ matrix.part }}" 64 --out build/mutants --gradle "./gradlew --build-cache"
