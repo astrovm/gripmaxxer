@@ -187,11 +187,14 @@ val robolectricRuntimes = files(
 )
 val robolectricDepsFile = layout.buildDirectory.file("robolectric-deps.properties")
 
-fun writeRobolectricDependencies(file: File, paths: Map<String, String>) {
-    val properties = Properties()
-    paths.forEach { (coordinate, path) -> properties.setProperty(coordinate, path) }
-    // Robolectric uses Properties.load(InputStream), which expects escaped ISO-8859-1.
-    file.outputStream().use { properties.store(it, null) }
+// An object, not a script function: the configuration cache can't store a task that needs the script.
+object RobolectricDependencies {
+    fun write(file: File, paths: Map<String, String>) {
+        val properties = Properties()
+        paths.forEach { (coordinate, path) -> properties.setProperty(coordinate, path) }
+        // Robolectric uses Properties.load(InputStream), which expects escaped ISO-8859-1.
+        file.outputStream().use { properties.store(it, null) }
+    }
 }
 
 // Where each runtime is, for Robolectric to read; one it isn't told of fails the tests, not fetched.
@@ -201,7 +204,7 @@ val robolectricDeps = tasks.register("robolectricDeps") {
     inputs.files(runtimes)
     outputs.file(out)
     doLast {
-        writeRobolectricDependencies(out.get().asFile, runtimes.files.associate {
+        RobolectricDependencies.write(out.get().asFile, runtimes.files.associate {
             "org.robolectric:android-all-instrumented:${it.name.removePrefix("android-all-instrumented-").removeSuffix(".jar")}" to it.absolutePath
         })
     }
@@ -216,7 +219,7 @@ val checkRobolectricDeps = tasks.register("checkRobolectricDeps") {
             "org.robolectric:android-all-instrumented:unix" to "/home/José/.gradle/runtime.jar",
         )
         val file = temporaryDir.resolve("robolectric-deps.properties")
-        writeRobolectricDependencies(file, expected)
+        RobolectricDependencies.write(file, expected)
         val actual = Properties().apply { file.inputStream().use { load(it) } }
         check(actual == expected) { "Robolectric runtime paths did not round-trip: $actual" }
     }
@@ -232,20 +235,36 @@ tasks.withType<Test>().configureEach {
     }
 }
 
-// Keep local validation, CI and release builds on the same checks.
-tasks.register("ci") {
+// Pull requests run these three parts as separate jobs.
+tasks.register("ciTest") {
     group = "verification"
-    description = "Tests, 100% line coverage, lint, and debug and release APKs."
+    description = "Tests and 100% line coverage."
     dependsOn(
         "testDebugUnitTest",
         ":pitest-changed-lines:test",
         "koverLogDebug",
         "koverXmlReportDebug",
         "koverVerifyDebug",
-        "lintDebug",
-        "assembleDebug",
-        "assembleRelease",
     )
+}
+
+tasks.register("ciDebug") {
+    group = "verification"
+    description = "Lint and the debug APK."
+    dependsOn("lintDebug", "assembleDebug")
+}
+
+tasks.register("ciRelease") {
+    group = "verification"
+    description = "The release APK."
+    dependsOn("assembleRelease")
+}
+
+// Keep local validation, CI and release builds on the same checks.
+tasks.register("ci") {
+    group = "verification"
+    description = "Tests, 100% line coverage, lint, and debug and release APKs."
+    dependsOn("ciTest", "ciDebug", "ciRelease")
 }
 
 tasks.named("check") {

@@ -2,6 +2,14 @@ name: CI
 
 on:
   pull_request:
+  # Saves a fresh Gradle cache when dependencies or Gradle change: pull requests can only restore
+  # main's, and with an old one each job spends about a minute more.
+  push:
+    branches: [main]
+    paths:
+      - "**.gradle.kts"
+      - gradle/**
+      - gradle.properties
   workflow_dispatch:
 
 permissions:
@@ -13,9 +21,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  check:
+    name: Check (${{ matrix.task }})
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # On main, one job runs everything, so its cache has all that the three jobs need.
+        task: ${{ fromJSON(github.event_name == 'pull_request' && '["ciTest", "ciDebug", "ciRelease"]' || '["ci"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,14 +42,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
-      - name: Test, lint and build
-        run: ./gradlew --no-daemon :app:ci
+      # The configuration cache lets Gradle run the tasks of one project in parallel.
+      - name: Run :app:${{ matrix.task }}
+        run: ./gradlew --no-daemon --build-cache --configuration-cache ":app:${{ matrix.task }}"
 
-      - name: Upload test and coverage reports
-        if: always()
+      - name: Upload test, coverage and lint reports
+        if: ${{ always() && matrix.task != 'ciRelease' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-reports
+          name: reports-${{ matrix.task }}
           path: |
             app/build/reports/tests/
             app/build/reports/kover/
@@ -47,7 +62,7 @@ jobs:
     # Always report a result, including when a prerequisite failed or was skipped.
     if: ${{ always() && github.event_name == 'pull_request' }}
     needs:
-      - test
+      - check
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
