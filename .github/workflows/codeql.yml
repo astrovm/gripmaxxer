@@ -88,6 +88,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'java-kotlin' && 'manual' || 'none' }}
+          db-location: ${{ runner.temp }}/codeql
           # The daily scan covers the tests. Kotlin's are left out below, by not compiling them.
           config: |
             ${{ github.event_name == 'pull_request' && matrix.language == 'python' && 'paths-ignore: ["**/test_*.py"]' || '' }}
@@ -102,6 +103,24 @@ jobs:
         run: |
           read -ra tasks <<<"$TASKS"
           ./gradlew --no-daemon --no-build-cache "${tasks[@]}"
+      # A scan of less than all the code finds nothing in the rest, and passes.
+      - name: Check that CodeQL read every file
+        if: matrix.language == 'java-kotlin'
+        shell: bash
+        env:
+          DATABASE: ${{ runner.temp }}/codeql
+          # sort and comm have to agree on the order.
+          LC_ALL: C
+        run: |
+          git ls-files -- '*/src/main/*.kt' '*/src/main/*.java' | sort > "$RUNNER_TEMP/code.txt"
+          (cd "$DATABASE/java/src$GITHUB_WORKSPACE" && find . -name '*.kt' -o -name '*.java') | sed 's|^\./||' | sort > "$RUNNER_TEMP/read.txt"
+          echo "CodeQL read $(wc -l < "$RUNNER_TEMP/read.txt") files. The app and its tools have $(wc -l < "$RUNNER_TEMP/code.txt")."
+          missing=$(comm -23 "$RUNNER_TEMP/code.txt" "$RUNNER_TEMP/read.txt")
+          if [[ -n $missing ]]; then
+            echo "::error::CodeQL did not read every Kotlin and Java file"
+            echo "$missing"
+            exit 1
+          fi
       - name: Analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
